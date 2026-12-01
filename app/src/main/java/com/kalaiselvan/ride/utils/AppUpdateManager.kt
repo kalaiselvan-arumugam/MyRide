@@ -131,7 +131,97 @@ object AppUpdateManager {
     }
 
     /**
-     * Directs the user to the verified GitHub release asset download in the system browser.
+     * Downloads the release APK into app cache/updates with progress callbacks (0..100).
+     */
+    suspend fun downloadApkInApp(
+        context: Context,
+        downloadUrl: String,
+        versionName: String,
+        onProgress: (Int) -> Unit
+    ): Result<java.io.File> = withContext(Dispatchers.IO) {
+        try {
+            val updatesDir = java.io.File(context.cacheDir, "updates").apply { mkdirs() }
+            updatesDir.listFiles()?.forEach { it.delete() }
+            val outFile = java.io.File(updatesDir, "MyRide-v$versionName.apk")
+
+            val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10000
+                readTimeout = 20000
+                instanceFollowRedirects = true
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", "MyRide-Android-Updater")
+            }
+
+            if (conn.responseCode !in 200..299) {
+                return@withContext Result.failure(IllegalStateException("HTTP ${conn.responseCode}"))
+            }
+
+            val totalBytes = conn.contentLengthLong.takeIf { it > 0 } ?: -1L
+            var downloaded = 0L
+            var lastPct = -1
+
+            conn.inputStream.use { input ->
+                java.io.FileOutputStream(outFile).use { output ->
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        if (totalBytes > 0) {
+                            val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                            if (pct != lastPct) {
+                                lastPct = pct
+                                withContext(Dispatchers.Main) { onProgress(pct) }
+                            }
+                        }
+                    }
+                }
+            }
+            conn.disconnect()
+            withContext(Dispatchers.Main) { onProgress(100) }
+            LogStore.logEvent("Update: Downloaded MyRide v$versionName (${outFile.length()} bytes)")
+            Result.success(outFile)
+        } catch (e: Exception) {
+            Log.e(TAG, "In-app APK download failed: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Launches Android's native package installer for the downloaded APK via FileProvider.
+     */
+    fun installDownloadedApk(context: Context, apkFile: java.io.File) {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+                !context.packageManager.canRequestPackageInstalls()
+            ) {
+                val permIntent = Intent(
+                    android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")
+                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                context.startActivity(permIntent)
+                return
+            }
+
+            val apkUri = androidx.core.content.FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                apkFile
+            )
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(installIntent)
+            LogStore.logEvent("Update: Launched package installer for ${apkFile.name}")
+        } catch (e: Exception) {
+            Log.e(TAG, "Install launch failed: ${e.message}")
+        }
+    }
+
+    /**
+     * Fallback: Directs the user to the verified GitHub release asset download in the system browser.
      */
     fun downloadAndInstall(context: Context, downloadUrl: String, versionName: String) {
         try {

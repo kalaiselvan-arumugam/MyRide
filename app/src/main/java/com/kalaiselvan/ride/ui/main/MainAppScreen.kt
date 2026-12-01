@@ -40,6 +40,7 @@ import com.kalaiselvan.ride.ui.components.LegalDisclaimerDialog
 import com.kalaiselvan.ride.ui.components.HelmetSafetyDialog
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -247,6 +248,11 @@ fun MainAppScreen(
 
     // Automatic In-App GitHub Update Prompt
     var availableUpdate by remember { mutableStateOf<com.kalaiselvan.ride.utils.AppUpdateInfo?>(null) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var updateDownloadProgress by remember { mutableStateOf(0) }
+    var updateDownloadError by remember { mutableStateOf<String?>(null) }
+    val updateScope = rememberCoroutineScope()
+
     LaunchedEffect(Unit) {
         val res = com.kalaiselvan.ride.utils.AppUpdateManager.checkForUpdate(context)
         availableUpdate = res.getOrNull()
@@ -256,11 +262,35 @@ fun MainAppScreen(
         val update = availableUpdate!!
         com.kalaiselvan.ride.ui.components.AppUpdateDialog(
             updateInfo = update,
+            isDownloading = isDownloadingUpdate,
+            downloadProgress = updateDownloadProgress,
+            downloadError = updateDownloadError,
             onDownload = {
-                availableUpdate = null
-                com.kalaiselvan.ride.utils.AppUpdateManager.downloadAndInstall(context, update.downloadUrl, update.latestVersionName)
+                if (isDownloadingUpdate) return@AppUpdateDialog
+                isDownloadingUpdate = true
+                updateDownloadProgress = 0
+                updateDownloadError = null
+                updateScope.launch {
+                    val dlRes = com.kalaiselvan.ride.utils.AppUpdateManager.downloadApkInApp(
+                        context = context,
+                        downloadUrl = update.downloadUrl,
+                        versionName = update.latestVersionName,
+                        onProgress = { pct -> updateDownloadProgress = pct }
+                    )
+                    isDownloadingUpdate = false
+                    dlRes.onSuccess { apkFile ->
+                        availableUpdate = null
+                        com.kalaiselvan.ride.utils.AppUpdateManager.installDownloadedApk(context, apkFile)
+                    }.onFailure { err ->
+                        updateDownloadError = err.message ?: "Network error"
+                    }
+                }
             },
-            onDismiss = { availableUpdate = null }
+            onDismiss = {
+                if (!isDownloadingUpdate) {
+                    availableUpdate = null
+                }
+            }
         )
     }
 

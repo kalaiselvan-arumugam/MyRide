@@ -30,6 +30,9 @@ import com.kalaiselvan.ride.utils.AppUpdateInfo
 @Composable
 fun AppUpdateDialog(
     updateInfo: AppUpdateInfo,
+    isDownloading: Boolean = false,
+    downloadProgress: Int = 0,
+    downloadError: String? = null,
     onDownload: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -116,6 +119,58 @@ fun AppUpdateDialog(
                     Spacer(modifier = Modifier.height(20.dp))
                 }
 
+                // Download progress or error
+                if (isDownloading) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "DOWNLOADING UPDATE...",
+                                color = RpmGreen,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp
+                            )
+                            Text(
+                                text = "$downloadProgress%",
+                                color = TextMain,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(BgDark)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth((downloadProgress / 100f).coerceIn(0.02f, 1f))
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(RpmGreen)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                } else if (!downloadError.isNullOrBlank()) {
+                    Text(
+                        text = "Download failed: $downloadError",
+                        color = RpmRed,
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(bottom = 12.dp)
+                    )
+                }
+
                 // Action Buttons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -127,13 +182,13 @@ fun AppUpdateDialog(
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color(0xFF252932))
-                            .clickable(onClick = onDismiss)
+                            .clickable(enabled = !isDownloading, onClick = onDismiss)
                             .padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "LATER",
-                            color = TextMuted,
+                            color = if (isDownloading) TextMuted.copy(alpha = 0.4f) else TextMuted,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.sp
@@ -145,13 +200,13 @@ fun AppUpdateDialog(
                         modifier = Modifier
                             .weight(1.5f)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(RpmGreen)
-                            .clickable(onClick = onDownload)
+                            .background(if (isDownloading) RpmGreen.copy(alpha = 0.4f) else RpmGreen)
+                            .clickable(enabled = !isDownloading, onClick = onDownload)
                             .padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "UPDATE NOW",
+                            text = if (isDownloading) "DOWNLOADING..." else "UPDATE NOW",
                             color = BgDark,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,

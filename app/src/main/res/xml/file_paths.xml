@@ -2,6 +2,7 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path name="logs" path="logs/" />
     <cache-path name="export" path="export/" />
+    <cache-path name="updates" path="updates/" />
     <files-path name="sessions" path="sessions/" />
     <files-path name="receipts" path="receipts/" />
 </paths>
