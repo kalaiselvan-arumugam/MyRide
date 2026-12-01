@@ -84,7 +84,7 @@ fun LegalDisclaimerDialog(
                 )
 
                 Text(
-                    text = "FOR CLOSED-COURSE / TRACK REFERENCE USE ONLY",
+                    text = "SUPPLEMENTARY COMPANION TOOL — OBEY TRAFFIC LAWS",
                     color = RpmOrange,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
@@ -145,8 +145,8 @@ fun LegalDisclaimerDialog(
 
                     DisclaimerPoint(
                         number = "4",
-                        title = "Not an Official Instrument Cluster",
-                        body = "This application is an independent community project and is NOT an official instrument cluster. It must not replace proper rider attention, standard OEM safety equipment, factory warning lamps, or scheduled certified maintenance."
+                        title = "Independent Project & Non-Affiliation",
+                        body = "This application is an independent, GPL-3.0 open-source community project and is NOT an official instrument cluster or affiliated with Kawasaki Heavy Industries, Ltd. or its subsidiaries. Model and system names are shown solely for compatibility identification. It must not replace proper rider attention, OEM safety equipment, factory warning lamps, or certified maintenance."
                     )
 
                     DisclaimerPoint(

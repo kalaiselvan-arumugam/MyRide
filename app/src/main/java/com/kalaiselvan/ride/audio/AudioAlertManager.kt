@@ -113,9 +113,29 @@ object AudioAlertManager {
 
     // ── Audio Track Playback ─────────────────────────────────────────
 
-    private fun playMono(pcmData: ShortArray) {
+    @Volatile
+    private var lastAudioActiveMs: Long = 0L
+
+    @Volatile
+    private var isWarmingUp: Boolean = false
+
+    // Short 60ms silent lead-in only when cold; 0ms when already warm so redline/shift alerts are instant
+    private val COLD_LEAD_IN_SAMPLES = (SAMPLE_RATE * 0.060).toInt()
+    private val WARMUP_SILENCE_SAMPLES = (SAMPLE_RATE * 0.140).toInt()
+    private val TAIL_SAMPLES = (SAMPLE_RATE * 0.030).toInt()
+
+    /**
+     * Silently wakes a cold Audio HAL / Bluetooth sink before an imminent alert (e.g. at 85% shift RPM)
+     * so the actual alert plays with zero clipping and zero delay.
+     */
+    fun warmUpIfIdle() {
+        val now = System.currentTimeMillis()
+        if (isWarmingUp || (now - lastAudioActiveMs) < 2500L) return
+        isWarmingUp = true
         audioExecutor.execute {
             try {
+                if (System.currentTimeMillis() - lastAudioActiveMs < 2500L) return@execute
+                val silence = ShortArray(WARMUP_SILENCE_SAMPLES)
                 val audioTrack = AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
@@ -130,18 +150,56 @@ object AudioAlertManager {
                             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                             .build()
                     )
-                    .setBufferSizeInBytes(pcmData.size * 2)
+                    .setBufferSizeInBytes(silence.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                audioTrack.write(silence, 0, silence.size)
+                audioTrack.play()
+                Thread.sleep(150L)
+                audioTrack.stop()
+                audioTrack.release()
+                lastAudioActiveMs = System.currentTimeMillis()
+            } catch (_: Exception) {
+            } finally {
+                isWarmingUp = false
+            }
+        }
+    }
+
+    private fun playMono(pcmData: ShortArray) {
+        audioExecutor.execute {
+            try {
+                val isCold = (System.currentTimeMillis() - lastAudioActiveMs) > 2500L
+                val leadIn = if (isCold) COLD_LEAD_IN_SAMPLES else 0
+                val padded = ShortArray(leadIn + pcmData.size + TAIL_SAMPLES)
+                System.arraycopy(pcmData, 0, padded, leadIn, pcmData.size)
+
+                val audioTrack = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(SAMPLE_RATE)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(padded.size * 2)
                     .setTransferMode(AudioTrack.MODE_STATIC)
                     .build()
 
-                audioTrack.write(pcmData, 0, pcmData.size)
+                audioTrack.write(padded, 0, padded.size)
                 audioTrack.play()
 
-                // Calculate duration and release track cleanly when finished
-                val durationMs = (pcmData.size.toDouble() / SAMPLE_RATE * 1000.0).toLong() + 50L
+                val durationMs = (padded.size.toDouble() / SAMPLE_RATE * 1000.0).toLong() + 30L
                 Thread.sleep(durationMs)
                 audioTrack.stop()
                 audioTrack.release()
+                lastAudioActiveMs = System.currentTimeMillis()
             } catch (e: Exception) {
                 LogStore.logEvent("AudioAlertManager: Mono playback error: ${e.message}")
             }
@@ -151,12 +209,15 @@ object AudioAlertManager {
     private fun playStereo(monoPcm: ShortArray, isLeftChannel: Boolean, isRightChannel: Boolean) {
         audioExecutor.execute {
             try {
-                // Interleave mono PCM into stereo [L0, R0, L1, R1, ...]
-                val stereoPcm = ShortArray(monoPcm.size * 2)
+                val isCold = (System.currentTimeMillis() - lastAudioActiveMs) > 2500L
+                val leadIn = if (isCold) COLD_LEAD_IN_SAMPLES else 0
+                val totalMonoFrames = leadIn + monoPcm.size + TAIL_SAMPLES
+                val stereoPcm = ShortArray(totalMonoFrames * 2)
                 for (i in monoPcm.indices) {
                     val sample = monoPcm[i]
-                    stereoPcm[i * 2] = if (isLeftChannel) sample else 0
-                    stereoPcm[i * 2 + 1] = if (isRightChannel) sample else 0
+                    val outIdx = (leadIn + i) * 2
+                    stereoPcm[outIdx] = if (isLeftChannel) sample else 0
+                    stereoPcm[outIdx + 1] = if (isRightChannel) sample else 0
                 }
 
                 val audioTrack = AudioTrack.Builder()
@@ -180,10 +241,11 @@ object AudioAlertManager {
                 audioTrack.write(stereoPcm, 0, stereoPcm.size)
                 audioTrack.play()
 
-                val durationMs = (monoPcm.size.toDouble() / SAMPLE_RATE * 1000.0).toLong() + 50L
+                val durationMs = (totalMonoFrames.toDouble() / SAMPLE_RATE * 1000.0).toLong() + 30L
                 Thread.sleep(durationMs)
                 audioTrack.stop()
                 audioTrack.release()
+                lastAudioActiveMs = System.currentTimeMillis()
             } catch (e: Exception) {
                 LogStore.logEvent("AudioAlertManager: Stereo playback error: ${e.message}")
             }

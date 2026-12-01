@@ -773,11 +773,12 @@ private fun RideLogCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val context = androidx.compose.ui.platform.LocalContext.current
+                    val hasGpsData = session.breadcrumbs.isNotEmpty()
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0x1500E676))
-                            .clickable {
+                            .background(if (hasGpsData) Color(0x1500E676) else TextMuted.copy(alpha = 0.12f))
+                            .clickable(enabled = hasGpsData) {
                                 com.kalaiselvan.ride.logs.ExportManager.exportRideAsGpx(context, session)
                             }
                             .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -786,7 +787,7 @@ private fun RideLogCard(
                     ) {
                         Text(
                             text = "SHARE GPX",
-                            color = Color(0xFF00E676),
+                            color = if (hasGpsData) Color(0xFF00E676) else TextMuted.copy(alpha = 0.4f),
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.sp

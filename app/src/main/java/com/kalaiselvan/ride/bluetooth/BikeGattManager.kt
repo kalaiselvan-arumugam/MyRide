@@ -584,7 +584,7 @@ class BikeGattManager(
         sendSimpleFrame(0x1D.toByte(), 0x0C.toByte(), "0x1D ModelYear")
         sendSimpleFrame(0x47.toByte(), 0x0C.toByte(), "0x47 MainUnit")
 
-        // Send Device Info frame (0x0B, Phone Model Name 35 bytes per PROTOCOL.md)
+        // Send Device Info frame (0x0B, Phone Model Name 35 bytes)
         val phoneName = android.os.Build.MODEL ?: "Android"
         enqueueWrite(buildPhoneNameFrame(phoneName), "0x0B PhoneName($phoneName)", urgent = false)
 
@@ -1497,7 +1497,7 @@ class BikeGattManager(
             batteryPct <= 70 -> 2
             else -> 3
         }
-        if (isCharging) batteryLevel = 7 + batteryLevel // Charging states 7..10 per PROTOCOL.md
+        if (isCharging) batteryLevel = 7 + batteryLevel // Charging states 7..10 per BLE cluster protocol
 
         // Frame 0x13: Phone Status / Meter Indication (15 bytes, block 0)
         val frame = ByteArray(15) { 0xFF.toByte() }
@@ -1560,7 +1560,7 @@ class BikeGattManager(
             }
         }
 
-        // Frame 0x12 (15 bytes), per bike protocol / DashAlerts:
+        // Frame 0x12 (15 bytes), per BLE cluster notification protocol:
         // 12 08 00 FF FF 0A 12 <status: 0=add, 2=remove> FF <category: 1=call, 6=mail> <state: 1=on, 0=off> 00 00 00 00
         val frame = ByteArray(15)
         frame[0] = 0x12.toByte()

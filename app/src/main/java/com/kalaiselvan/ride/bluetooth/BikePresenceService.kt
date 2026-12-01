@@ -57,10 +57,12 @@ class BikePresenceService : CompanionDeviceService() {
         LogStore.logEvent("Autostart: Bike in range ($reason). Launching telemetry bridge...")
         val engine = TelemetryEngine.getInstance(this)
         if (!engine.state.value.isBtConnected && !engine.state.value.isBtConnecting) {
-            BikeForegroundService.start(this)
             engine.connect()
+            BikeForegroundService.start(this, allowConnecting = true)
         }
-        BackgroundBleScanner.launchApp(this)
+        if (!engine.isUiForeground) {
+            BackgroundBleScanner.launchApp(this)
+        }
     }
 
     private fun onBikeDisappeared(reason: String) {

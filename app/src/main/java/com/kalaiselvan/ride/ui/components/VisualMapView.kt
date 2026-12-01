@@ -27,8 +27,8 @@ import com.kalaiselvan.ride.navigation.OlaRoute
 /**
  * High-performance, self-contained Visual Map component.
  * Inlines Leaflet CSS and JS directly from local assets to bypass all Android WebView
- * file security restrictions, and renders CartoDB dark matter raster tiles with
- * neon green route polyline and live rider GPS marker.
+ * file security restrictions, and renders Ola Maps raster tiles (with OpenStreetMap
+ * fallback), neon green route polyline, and live rider GPS marker.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -44,6 +44,7 @@ fun VisualMapView(
     mapStyle: String = "default-dark-standard",
     modifier: Modifier = Modifier,
     isNavigating: Boolean = false,
+    isHeadingUp: Boolean = false,
     recenterTrigger: Long = 0L,
     resetNorthTrigger: Long = 0L
 ) {
@@ -167,6 +168,17 @@ fun VisualMapView(
               width: 14px; height: 14px; background: #00FF88; border: 2px solid #FFFFFF; border-radius: 50%;
               box-shadow: 0 0 14px #00FF88, 0 0 6px #00FFA3;
             }
+            .leaflet-control-attribution {
+              background: rgba(18, 20, 23, 0.72) !important;
+              color: #9AA4B2 !important;
+              font-size: 9px !important;
+              padding: 1px 6px !important;
+              border-top-left-radius: 6px;
+            }
+            .leaflet-control-attribution a {
+              color: #B8C4D4 !important;
+              text-decoration: none;
+            }
           </style>
           <script>
             $leafletJs
@@ -181,7 +193,10 @@ fun VisualMapView(
             var activeRouteLayers = [];
             var destMarker = null;
             var riderMarker = null;
+            var lastRiderBearing = null;
             var autoFollow = true;
+            var headingUpEnabled = false;
+            var isProgrammaticRotate = false;
             window.isMapReady = false;
 
             function getTileUrl(style, olaKey) {
@@ -191,6 +206,14 @@ fun VisualMapView(
                 return 'https://api.olamaps.io/tiles/vector/v1/styles/' + styleName + '/{z}/{x}/{y}.png?api_key=' + encodeURIComponent(key);
               }
               return 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+            }
+
+            function getTileAttribution(olaKey) {
+              var key = (olaKey && olaKey.length > 5) ? olaKey : '$apiKey';
+              if (key && key.length > 5) {
+                return '© Ola Maps | © OpenStreetMap contributors';
+              }
+              return '© OpenStreetMap contributors';
             }
 
             function ensureMapSize() {
@@ -210,18 +233,21 @@ fun VisualMapView(
               try {
                 map = L.map('map', {
                   zoomControl: false,
-                  attributionControl: false,
+                  attributionControl: true,
                   center: [$initialLat, $initialLng],
                   zoom: 14,
                   rotate: true,
                   touchRotate: true,
                   rotateControl: false
                 });
+                if (map.attributionControl) {
+                  map.attributionControl.setPrefix(false);
+                }
 
                 tileLayer = L.tileLayer(getTileUrl('$mapStyle', '$apiKey'), {
                   maxZoom: 19,
                   minZoom: 3,
-                  attribution: ''
+                  attribution: getTileAttribution('$apiKey')
                 }).addTo(map);
 
                 tileLayer.on('tileload', function() {
@@ -233,14 +259,27 @@ fun VisualMapView(
                     window.hasFallenBack = true;
                     map.removeLayer(tileLayer);
                     tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                      maxZoom: 19
+                      maxZoom: 19,
+                      attribution: '© OpenStreetMap contributors'
                     }).addTo(map);
                   }
                 });
 
                 map.on('rotate', function() {
                   try {
+                    if (!isProgrammaticRotate) {
+                      autoFollow = false;
+                    }
                     var b = (typeof map.getBearing === 'function') ? map.getBearing() : 0;
+                    if (riderMarker && lastRiderBearing !== null) {
+                      var elem = riderMarker.getElement();
+                      if (elem) {
+                        var inner = elem.querySelector('.bike-nav-marker');
+                        if (inner) {
+                          inner.style.transform = 'rotate(' + Math.round((lastRiderBearing + b) % 360) + 'deg)';
+                        }
+                      }
+                    }
                     if (window.AndroidBridge && window.AndroidBridge.onMapBearingChanged) {
                       window.AndroidBridge.onMapBearingChanged(b);
                     }
@@ -430,7 +469,9 @@ fun VisualMapView(
               if (!window.isMapReady || !map) return;
               try {
                 var hasBearing = (typeof bearing === 'number' && !isNaN(bearing) && bearing >= 0);
-                var rot = hasBearing ? Math.round(bearing) : 0;
+                if (hasBearing) lastRiderBearing = bearing;
+                var mapBearing = (typeof map.getBearing === 'function') ? map.getBearing() : 0;
+                var rot = hasBearing ? Math.round((bearing + mapBearing) % 360) : Math.round(mapBearing % 360);
                 if (!riderMarker) {
                   var riderHtml = '<div class="bike-nav-marker" style="transform: rotate(' + rot + 'deg);">' +
                                     '<svg width="24" height="24" viewBox="0 0 24 24">' +
@@ -457,13 +498,59 @@ fun VisualMapView(
               } catch(e) {}
             }
 
-            function centerOnRider(lng, lat, zoom, force) {
+            function shortestAngleDelta(fromDeg, toDeg) {
+              return ((toDeg - fromDeg + 540) % 360) - 180;
+            }
+
+            function setMapBearingSafely(bearingDeg) {
+              if (!map || typeof map.setBearing !== 'function') return;
+              isProgrammaticRotate = true;
+              try {
+                map.setBearing(((bearingDeg % 360) + 360) % 360);
+              } finally {
+                isProgrammaticRotate = false;
+              }
+            }
+
+            function setHeadingUp(enabled) {
+              headingUpEnabled = !!enabled;
+              if (!headingUpEnabled) {
+                resetNorth();
+              }
+            }
+
+            function centerOnRider(lng, lat, zoom, force, travelBearing, headingUp) {
               if (!window.isMapReady || !map) return;
+              if (force) autoFollow = true;
               if (!autoFollow && !force) return;
               try {
                 ensureMapSize();
+                if (typeof headingUp === 'boolean') {
+                  headingUpEnabled = headingUp;
+                }
+                if (headingUpEnabled && typeof travelBearing === 'number' && !isNaN(travelBearing) && travelBearing >= 0) {
+                  var desiredBearing = (360 - (travelBearing % 360)) % 360;
+                  var curBearing = (typeof map.getBearing === 'function') ? map.getBearing() : 0;
+                  var delta = shortestAngleDelta(curBearing, desiredBearing);
+                  if (force || Math.abs(delta) >= 2.5) {
+                    var nextBearing = (force || Math.abs(delta) < 4) ? desiredBearing : (curBearing + delta * 0.55);
+                    setMapBearingSafely(nextBearing);
+                    if (riderMarker && lastRiderBearing !== null) {
+                      var elem = riderMarker.getElement();
+                      var inner = elem ? elem.querySelector('.bike-nav-marker') : null;
+                      if (inner) {
+                        var mb = (typeof map.getBearing === 'function') ? map.getBearing() : 0;
+                        inner.style.transform = 'rotate(' + Math.round((lastRiderBearing + mb) % 360) + 'deg)';
+                      }
+                    }
+                  }
+                }
                 var targetZoom = zoom || 18;
-                map.flyTo([lat, lng], targetZoom, { animate: true, duration: 0.8 });
+                if (force || Math.abs(map.getZoom() - targetZoom) > 0.2) {
+                  map.flyTo([lat, lng], targetZoom, { animate: true, duration: 0.45 });
+                } else {
+                  map.panTo([lat, lng], { animate: true, duration: 0.3 });
+                }
               } catch(e) {}
             }
 
@@ -473,7 +560,7 @@ fun VisualMapView(
               tileLayer = L.tileLayer(getTileUrl(newStyle, key), {
                 maxZoom: 19,
                 minZoom: 3,
-                attribution: ''
+                attribution: getTileAttribution(key)
               }).addTo(map);
             }
 
@@ -482,10 +569,10 @@ fun VisualMapView(
               if (!window.isMapReady || !map) return;
               if (riderMarker) {
                 var pos = riderMarker.getLatLng();
-                centerOnRider(pos.lng, pos.lat, 18, true);
+                centerOnRider(pos.lng, pos.lat, 18, true, lastRiderBearing, headingUpEnabled);
               } else if (navigator.geolocation) {
                 navigator.geolocation.getCurrentPosition(function(pos) {
-                  centerOnRider(pos.coords.longitude, pos.coords.latitude, 18, true);
+                  centerOnRider(pos.coords.longitude, pos.coords.latitude, 18, true, lastRiderBearing, headingUpEnabled);
                 }, function(err) {
                   console.warn("Geolocation fallback error", err);
                 }, { enableHighAccuracy: true, timeout: 5000 });
@@ -495,9 +582,7 @@ fun VisualMapView(
             function resetNorth() {
               if (!map) return;
               try {
-                if (typeof map.setBearing === 'function') {
-                  map.setBearing(0);
-                }
+                setMapBearingSafely(0);
               } catch(e) {}
             }
 
@@ -539,6 +624,7 @@ fun VisualMapView(
                         allowContentAccess = false
                         setGeolocationEnabled(true)
                         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        userAgentString = "MyRideMotorcycleApp/1.0 (Android)"
                     }
                     addJavascriptInterface(
                         MapJsBridge(
@@ -616,18 +702,38 @@ fun VisualMapView(
             }
         }
 
-        // Effective bearing: fuse phone compass heading when stopped / moving slow (< 12 km/h / 3.2 m/s),
-        // and GPS bearing when cruising with valid satellite course.
-        val effectiveBearing = remember(currentLocation, compassHeading) {
-            if (currentLocation != null && currentLocation.hasSpeed() && currentLocation.speed >= 3.2f && currentLocation.hasBearing()) {
-                currentLocation.bearing
-            } else {
-                compassHeading
+        // Effective bearing: during active navigation prefer route/GPS travel bearing and hold last road bearing
+        // when stopped at signals (like Google Maps driving mode) instead of jittering with pocket/tank compass.
+        var lastValidNavBearing by remember { mutableStateOf<Float?>(null) }
+        val effectiveBearing = remember(currentLocation, compassHeading, isNavigating) {
+            when {
+                isNavigating && currentLocation != null && currentLocation.hasBearing() &&
+                    (!currentLocation.hasSpeed() || currentLocation.speed >= 1.2f || currentLocation.accuracy <= 25f) -> {
+                    lastValidNavBearing = currentLocation.bearing
+                    currentLocation.bearing
+                }
+                isNavigating && lastValidNavBearing != null -> lastValidNavBearing!!
+                currentLocation != null && currentLocation.hasSpeed() && currentLocation.speed >= 1.2f && currentLocation.hasBearing() -> {
+                    currentLocation.bearing
+                }
+                else -> compassHeading
             }
         }
 
-        // Live Rider Location GPS updates with heading bearing
-        LaunchedEffect(currentLocation, effectiveBearing, isMapLoaded, isNavigating) {
+        LaunchedEffect(isHeadingUp, isMapLoaded) {
+            if (!isMapLoaded) return@LaunchedEffect
+            val webView = webViewRef ?: return@LaunchedEffect
+            webView.evaluateJavascript("setHeadingUp($isHeadingUp);", null)
+            if (isHeadingUp && currentLocation != null) {
+                webView.evaluateJavascript(
+                    "centerOnRider(${currentLocation.longitude}, ${currentLocation.latitude}, 18, true, $effectiveBearing, true);",
+                    null
+                )
+            }
+        }
+
+        // Live Rider Location GPS updates with heading bearing & optional Heading-Up map rotation
+        LaunchedEffect(currentLocation, effectiveBearing, isMapLoaded, isNavigating, isHeadingUp) {
             val webView = webViewRef ?: return@LaunchedEffect
             if (!isMapLoaded || currentLocation == null) return@LaunchedEffect
 
@@ -637,7 +743,7 @@ fun VisualMapView(
 
             // When navigating, camera follows the rider at street/turn level UNLESS rider is interacting
             if (isNavigating) {
-                webView.evaluateJavascript("centerOnRider($lng, $lat, 18, false);", null)
+                webView.evaluateJavascript("centerOnRider($lng, $lat, 18, false, $effectiveBearing, $isHeadingUp);", null)
             }
         }
 
@@ -647,7 +753,7 @@ fun VisualMapView(
                 val webView = webViewRef ?: return@LaunchedEffect
                 if (currentLocation != null) {
                     webView.evaluateJavascript(
-                        "updateRider(${currentLocation.longitude}, ${currentLocation.latitude}, $effectiveBearing); centerOnRider(${currentLocation.longitude}, ${currentLocation.latitude}, 18, true);",
+                        "updateRider(${currentLocation.longitude}, ${currentLocation.latitude}, $effectiveBearing); centerOnRider(${currentLocation.longitude}, ${currentLocation.latitude}, 18, true, $effectiveBearing, $isHeadingUp);",
                         null
                     )
                 } else {

@@ -48,7 +48,6 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent)
-        applyLockScreenWindowFlags()
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -107,7 +106,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        applyLockScreenWindowFlags()
 
         val appPrefs = com.kalaiselvan.ride.preferences.AppPreferences.getInstance(this)
         if (appPrefs.userPreferences.value.hasAcceptedDisclaimer) {
@@ -144,8 +142,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Ensure background BLE scanner is armed in hardware
+        // Ensure background BLE scanner & Companion Device Presence are armed in hardware
         com.kalaiselvan.ride.bluetooth.BackgroundBleScanner.arm(applicationContext)
+        com.kalaiselvan.ride.bluetooth.BikePresenceService.getAssociation(applicationContext)?.let { assoc ->
+            com.kalaiselvan.ride.bluetooth.BikePresenceService.observe(applicationContext, assoc)
+        }
         // Ensure the notification listener service is bound and alive
         try {
             val component1 = ComponentName(this, BikeNotificationListenerService::class.java)
@@ -156,11 +157,16 @@ class MainActivity : ComponentActivity() {
         }
         // Ensure telemetry and compass sensors are active on resume
         val engine = com.kalaiselvan.ride.telemetry.TelemetryEngine.getInstance(applicationContext)
+        engine.isUiForeground = true
         val appPrefs = com.kalaiselvan.ride.preferences.AppPreferences.getInstance(this)
         if (appPrefs.userPreferences.value.hasAcceptedDisclaimer) {
             val bm = getSystemService(android.bluetooth.BluetoothManager::class.java)
             if (bm?.adapter?.isEnabled == true && engine.state.value.isBtConnected) {
-                com.kalaiselvan.ride.bluetooth.BikeForegroundService.start(applicationContext)
+                if (!com.kalaiselvan.ride.bluetooth.BikeForegroundService.isRunning) {
+                    com.kalaiselvan.ride.bluetooth.BikeForegroundService.start(applicationContext)
+                } else {
+                    com.kalaiselvan.ride.bluetooth.BikeForegroundService.promoteLocationTypeIfEligible(applicationContext)
+                }
             }
             engine.start()
         }
@@ -181,7 +187,9 @@ class MainActivity : ComponentActivity() {
         // Ensure hardware scanner remains armed when app is minimized
         com.kalaiselvan.ride.bluetooth.BackgroundBleScanner.arm(applicationContext)
         // Pause UI sensors (compass) and UI render interpolation loop to save battery
-        com.kalaiselvan.ride.telemetry.TelemetryEngine.getInstance(applicationContext).stopUi()
+        val engine = com.kalaiselvan.ride.telemetry.TelemetryEngine.getInstance(applicationContext)
+        engine.isUiForeground = false
+        engine.stopUi()
     }
 
     private fun isNotificationAccessGranted(): Boolean {

@@ -41,19 +41,55 @@ class BikeForegroundService : Service() {
         var instance: BikeForegroundService? = null
             private set
 
-        fun start(context: Context) {
+        @Volatile
+        private var hasAlertedConnected: Boolean = false
+
+        @Volatile
+        private var hasLocationType: Boolean = false
+
+        fun resetConnectionAlert() {
+            hasAlertedConnected = false
+        }
+
+        fun promoteLocationTypeIfEligible(context: Context) {
+            val svc = instance ?: return
+            if (isRunning && !hasLocationType) {
+                svc.promoteToFullForegroundTypes()
+            }
+        }
+
+        fun renewWakeLockIfRunning() {
+            val svc = instance ?: return
+            if (isRunning) {
+                svc.acquireWakeLock()
+            }
+        }
+
+        fun start(context: Context, allowConnecting: Boolean = false) {
             val bm = context.getSystemService(android.bluetooth.BluetoothManager::class.java)
             if (bm?.adapter?.isEnabled != true) {
                 LogStore.logEvent("BikeForegroundService.start skipped: Bluetooth is OFF")
                 return
             }
             val engine = com.kalaiselvan.ride.telemetry.TelemetryEngine.getInstance(context)
-            if (!engine.state.value.isBtConnected && !engine.state.value.isNavActive) {
-                // Do not start foreground service / show notification while disconnected
+            val isConnectingAllowed = allowConnecting && engine.state.value.isBtConnecting
+            if (!engine.state.value.isBtConnected && !engine.state.value.isNavActive && !isConnectingAllowed) {
+                // Do not start foreground service / show notification while completely idle/disconnected
                 return
+            }
+            if (isRunning && instance != null) {
+                // Already running: promote LOCATION FGS type if we are now in foreground, without re-alerting
+                promoteLocationTypeIfEligible(context)
+                return
+            }
+            val statusText = when {
+                engine.state.value.isNavActive -> "Navigating..."
+                engine.state.value.isBtConnected -> "Connected to Bike"
+                else -> "Connecting to Bike..."
             }
             val intent = Intent(context, BikeForegroundService::class.java).apply {
                 action = ACTION_START
+                putExtra(EXTRA_STATUS_TEXT, statusText)
             }
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -92,18 +128,14 @@ class BikeForegroundService : Service() {
 
         // 1. Immediately call startForeground in onCreate to satisfy Android requirements
         val engine = com.kalaiselvan.ride.telemetry.TelemetryEngine.getInstance(this)
-        val initialText = if (engine.state.value.isNavActive) "Navigating..." else "Connected to Bike"
+        val initialText = when {
+            engine.state.value.isNavActive -> "Navigating..."
+            engine.state.value.isBtConnected -> "Connected to Bike"
+            else -> "Connecting to Bike..."
+        }
         val initialNotif = buildNotification(initialText)
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    initialNotif,
-                    getForegroundServiceTypes()
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, initialNotif)
-            }
+            startForegroundSafely(initialNotif)
         } catch (e: Exception) {
             LogStore.logEvent("BikeForegroundService startForeground in onCreate failed: ${e.message}")
             android.util.Log.e("BikeFGS", "startForeground failed in onCreate; stopping service to prevent watchdog kill", e)
@@ -113,21 +145,69 @@ class BikeForegroundService : Service() {
 
         // In standby mode, WakeLock is NOT held so the device CPU sleeps normally
         registerBatteryReceiver()
-        LogStore.logEvent("BikeForegroundService started in standby mode (zero CPU wake lock)")
+        LogStore.logEvent("BikeForegroundService started ($initialText)")
 
-        // 2. Start engine and initiate autoConnect standby connection
+        // 2. Start engine and initiate autoConnect standby connection if not already active
         engine.start()
         if (!engine.state.value.isBtConnected && !engine.state.value.isBtConnecting) {
             engine.connect(isAutoConnect = true)
         }
+        if (!engine.isUiForeground) {
+            BackgroundBleScanner.launchApp(this)
+        }
 
-        BackgroundBleScanner.launchApp(this)
         try {
             android.service.notification.NotificationListenerService.requestRebind(
                 android.content.ComponentName(this, com.kalaiselvan.ride.notifications.BikeNotificationListenerService::class.java)
             )
         } catch (_: Exception) {}
         com.kalaiselvan.ride.crash.CrashAlertManager.startMonitoring(this)
+    }
+
+    private fun startForegroundSafely(notification: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val fullTypes = getForegroundServiceTypes()
+            try {
+                startForeground(NOTIFICATION_ID, notification, fullTypes)
+                hasLocationType = (fullTypes and android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) != 0
+            } catch (se: SecurityException) {
+                // Background start without ACCESS_BACKGROUND_LOCATION cannot claim LOCATION FGS type;
+                // fall back to CONNECTED_DEVICE so BLE auto-connect survives in background.
+                hasLocationType = false
+                LogStore.logEvent("FGS location type blocked in background (${se.message}); falling back to CONNECTED_DEVICE")
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                )
+            }
+        } else {
+            hasLocationType = true
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun promoteToFullForegroundTypes() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val fullTypes = getForegroundServiceTypes()
+        if ((fullTypes and android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) == 0) return
+        val engine = com.kalaiselvan.ride.telemetry.TelemetryEngine.getInstance(this)
+        val statusText = when {
+            engine.state.value.isNavActive -> "Navigating..."
+            engine.state.value.isBtConnected -> "Connected to Bike"
+            else -> "Connecting to Bike..."
+        }
+        try {
+            startForeground(NOTIFICATION_ID, buildNotification(statusText), fullTypes)
+            hasLocationType = true
+            LogStore.logEvent("BikeForegroundService promoted to LOCATION + CONNECTED_DEVICE FGS type")
+            engine.startLocationTracking(forceRefresh = true)
+            if (com.kalaiselvan.ride.navigation.OlaNavEngine.isNavigating.value) {
+                com.kalaiselvan.ride.navigation.OlaNavEngine.refreshLocationUpdates(this)
+            }
+        } catch (se: SecurityException) {
+            LogStore.logEvent("BikeForegroundService promotion skipped: ${se.message}")
+        }
     }
 
     private fun getForegroundServiceTypes(): Int {
@@ -161,26 +241,25 @@ class BikeForegroundService : Service() {
                 return START_STICKY
             }
             else -> {
-                val statusText = intent?.getStringExtra(EXTRA_STATUS_TEXT) ?: "Connected to Bike"
+                val engine = com.kalaiselvan.ride.telemetry.TelemetryEngine.getInstance(this)
+                val fallbackText = when {
+                    engine.state.value.isNavActive -> "Navigating..."
+                    engine.state.value.isBtConnected -> "Connected to Bike"
+                    else -> "Connecting to Bike..."
+                }
+                val statusText = intent?.getStringExtra(EXTRA_STATUS_TEXT) ?: fallbackText
                 val notif = buildNotification(statusText)
                 try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        startForeground(
-                            NOTIFICATION_ID,
-                            notif,
-                            getForegroundServiceTypes()
-                        )
-                    } else {
-                        startForeground(NOTIFICATION_ID, notif)
-                    }
+                    startForegroundSafely(notif)
                 } catch (e: Exception) {
                     android.util.Log.e("BikeFGS", "Failed to start foreground in onStartCommand; stopping self", e)
                     LogStore.logEvent("BikeForegroundService startForeground in onStartCommand failed: ${e.message}")
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                val engine = com.kalaiselvan.ride.telemetry.TelemetryEngine.getInstance(this)
-                val isConnected = statusText.contains("Connected", ignoreCase = true) ||
+                val isConnected = (statusText.contains("Connected", ignoreCase = true) &&
+                        !statusText.contains("Disconnected", ignoreCase = true) &&
+                        !statusText.contains("Connecting", ignoreCase = true)) ||
                         statusText.contains("Live", ignoreCase = true) ||
                         statusText.contains("Ready", ignoreCase = true) ||
                         engine.state.value.isNavActive
@@ -206,11 +285,18 @@ class BikeForegroundService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val isConnected = statusText.contains("Connected", ignoreCase = true) ||
+        val isConnectedStatus = (statusText.contains("Connected", ignoreCase = true) &&
+                !statusText.contains("Disconnected", ignoreCase = true) &&
+                !statusText.contains("Connecting", ignoreCase = true)) ||
                 statusText.contains("Live", ignoreCase = true) ||
                 statusText.contains("Ready", ignoreCase = true)
 
-        val channel = if (isConnected) CHANNEL_ID_ALERTS else CHANNEL_ID
+        val shouldAlertOnce = isConnectedStatus && !hasAlertedConnected
+        if (shouldAlertOnce) {
+            hasAlertedConnected = true
+        }
+
+        val channel = if (shouldAlertOnce) CHANNEL_ID_ALERTS else CHANNEL_ID
 
         val builder = NotificationCompat.Builder(this, channel)
             .setContentTitle("MyRide Telemetry Engine")
@@ -218,8 +304,9 @@ class BikeForegroundService : Service() {
             .setSmallIcon(R.drawable.ic_qs_bike)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
 
-        if (isConnected) {
+        if (shouldAlertOnce) {
             builder.setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_STATUS)
         } else {
@@ -293,7 +380,9 @@ class BikeForegroundService : Service() {
 
     fun handleNotificationUpdateDirect(statusText: String) {
         val engine = com.kalaiselvan.ride.telemetry.TelemetryEngine.getInstance(this)
-        val isConnected = statusText.contains("Connected", ignoreCase = true) ||
+        val isConnected = (statusText.contains("Connected", ignoreCase = true) &&
+                !statusText.contains("Disconnected", ignoreCase = true) &&
+                !statusText.contains("Connecting", ignoreCase = true)) ||
                 statusText.contains("Live", ignoreCase = true) ||
                 statusText.contains("Ready", ignoreCase = true) ||
                 engine.state.value.isNavActive
@@ -315,6 +404,8 @@ class BikeForegroundService : Service() {
     override fun onDestroy() {
         isRunning = false
         instance = null
+        hasAlertedConnected = false
+        hasLocationType = false
         super.onDestroy()
         batteryReceiver?.let {
             try { unregisterReceiver(it) } catch (_: Exception) {}

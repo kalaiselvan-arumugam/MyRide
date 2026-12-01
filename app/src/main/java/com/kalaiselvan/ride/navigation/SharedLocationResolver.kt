@@ -3,8 +3,6 @@ package com.kalaiselvan.ride.navigation
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLDecoder
@@ -179,15 +177,11 @@ object SharedLocationResolver {
         val directCoords = extractCoordsFromUrlString(currentUrl)
         if (directCoords != null) return directCoords
 
-        // If it's a shortened or redirect URL (e.g., maps.app.goo.gl, goo.gl, share.here.com, t.co), follow redirects
+        // If it's a shortened or redirect URL (e.g., maps.app.goo.gl, goo.gl, share.here.com), follow HTTP Location redirects
         if (isRedirectUrl(currentUrl)) {
             currentUrl = followRedirects(currentUrl)
             val redirectedCoords = extractCoordsFromUrlString(currentUrl)
             if (redirectedCoords != null) return redirectedCoords
-
-            // If redirected URL still didn't expose coords in URL query, fetch the page HTML
-            val htmlCoords = fetchCoordsFromHtml(currentUrl)
-            if (htmlCoords != null) return htmlCoords
         }
 
         return null
@@ -215,10 +209,20 @@ object SharedLocationResolver {
                 conn.instanceFollowRedirects = false
                 conn.connectTimeout = 5000
                 conn.readTimeout = 5000
-                conn.requestMethod = "GET"
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                conn.requestMethod = "HEAD"
+                conn.setRequestProperty("User-Agent", "MyRideMotorcycleApp/1.0 (Android)")
 
-                val code = conn.responseCode
+                var code = conn.responseCode
+                if (code == HttpURLConnection.HTTP_BAD_METHOD || code == 405) {
+                    conn.disconnect()
+                    conn = URL(url).openConnection() as HttpURLConnection
+                    conn.instanceFollowRedirects = false
+                    conn.connectTimeout = 5000
+                    conn.readTimeout = 5000
+                    conn.requestMethod = "GET"
+                    conn.setRequestProperty("User-Agent", "MyRideMotorcycleApp/1.0 (Android)")
+                    code = conn.responseCode
+                }
                 if (code in 300..399) {
                     val loc = conn.getHeaderField("Location")
                     if (!loc.isNullOrBlank()) {
@@ -236,51 +240,6 @@ object SharedLocationResolver {
             }
         }
         return url
-    }
-
-    private fun fetchCoordsFromHtml(urlStr: String): ResolvedLocation? {
-        var conn: HttpURLConnection? = null
-        try {
-            conn = URL(urlStr).openConnection() as HttpURLConnection
-            conn.instanceFollowRedirects = true
-            conn.connectTimeout = 5000
-            conn.readTimeout = 5000
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-
-            if (conn.responseCode in 200..299) {
-                BufferedReader(InputStreamReader(conn.inputStream, "UTF-8")).use { reader ->
-                    var line: String?
-                    var linesRead = 0
-                    while (reader.readLine().also { line = it } != null && linesRead < 150) {
-                        linesRead++
-                        val l = line ?: continue
-                        // Look for meta content with /maps/@lat,lng or center=lat,lng or staticmap?center=lat,lng or !3d!4d
-                        val m3d4d = Pattern.compile("!3d([-+]?\\d{1,2}\\.\\d+)!4d([-+]?\\d{1,3}\\.\\d+)").matcher(l)
-                        if (m3d4d.find()) {
-                            val lat = m3d4d.group(1)?.toDoubleOrNull()
-                            val lng = m3d4d.group(2)?.toDoubleOrNull()
-                            if (lat != null && lng != null && isValidCoordinate(lat, lng)) {
-                                return ResolvedLocation(latitude = lat, longitude = lng, label = "Shared Location")
-                            }
-                        }
-
-                        val m1 = Pattern.compile("(?i)(?:center=|/maps/@|ll=|query=)([-+]?\\d{1,2}\\.\\d+)[,%]([-+]?\\d{1,3}\\.\\d+)").matcher(l)
-                        if (m1.find()) {
-                            val lat = m1.group(1)?.toDoubleOrNull()
-                            val lng = m1.group(2)?.toDoubleOrNull()
-                            if (lat != null && lng != null && isValidCoordinate(lat, lng)) {
-                                return ResolvedLocation(latitude = lat, longitude = lng, label = "Shared Location")
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "HTML fetch failed for $urlStr: ${e.message}")
-        } finally {
-            conn?.disconnect()
-        }
-        return null
     }
 
     private fun extractCoordsFromUrlString(url: String): ResolvedLocation? {

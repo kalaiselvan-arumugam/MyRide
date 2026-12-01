@@ -194,9 +194,12 @@ class BluetoothStateReceiver : BroadcastReceiver() {
             } else {
                 engine.connect(isAutoConnect = !isDirect, isDirect = isDirect)
             }
+            // Promote to foreground service immediately so OS/OEM battery savers do not freeze GATT connection
+            BikeForegroundService.start(context, allowConnecting = true)
         }
 
-        // Attempt to launch MainActivity UI on screen
-        BackgroundBleScanner.launchApp(context)
+        if (!engine.isUiForeground) {
+            BackgroundBleScanner.launchApp(context)
+        }
     }
 }

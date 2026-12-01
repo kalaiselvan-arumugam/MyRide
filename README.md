@@ -31,6 +31,11 @@ Connecting directly over Bluetooth Low Energy (BLE), MyRide communicates with on
 * **Parked Bike Locator**: Automatically records GPS coordinates when your motorcycle disconnects and provides one-tap walking directions back to your bike.
 * **Personal Riding Milestones**: Track maximum lean angles, 0-100 km/h sprint times, peak G-forces, and longest ride records.
 
+### Connectivity & Local-First Design
+MyRide is **local-first** (no proprietary MyRide cloud backend or user account):
+* **Works Offline On-Device**: BLE motorcycle telemetry, dashboard gauges, audio alerts, ride logging/GPX export, maintenance records, and crash detection/SMS all run locally on your phone. Once a route is loaded, active GPS turn-by-turn countdowns and TFT streaming also run locally.
+* **Requires Internet**: **Ola Maps** (place search, route calculation, rerouting, and map tiles), **OpenStreetMap** (Ride History / fallback map tiles), optional **Google Drive** backups, and update checks.
+
 ---
 
 ## Table of Contents
@@ -179,7 +184,7 @@ You do not need to launch the app manually every time you ride:
 ### OS Battery Optimization & Permissions
 To prevent aggressive Android battery savers from killing the telemetry service in your pocket:
 * **Nearby Devices / Bluetooth**: Set to *Allow*.
-* **Location**: Set to *Allow all the time* (needed for GPS navigation and parking location).
+* **Location**: Set to *Allow while using the app* (needed for foreground GPS navigation and parking location).
 * **Battery Optimization**: Tap **Ignore Battery Optimization** in Settings and select *Unrestricted*.
 * **Notification Access (Optional)**: Needed only if you wish to mirror incoming caller IDs and external Google Maps notifications to your motorcycle cluster.
   * *Xiaomi HyperOS / MIUI riders*: In phone **App Info**, enable **Autostart**, set Battery Saver to *No Restrictions*, and enable **Display pop-up windows while running in background**. If Notification Access is blocked, open phone App Info -> 3 dots (top right) -> tap *Allow restricted settings*.
@@ -540,9 +545,10 @@ For advanced verification, the **DEV** tab provides hardware diagnostics:
 > Operating a motorcycle is an inherently hazardous activity. Never operate your phone touchscreen, change settings, or read complex data while riding. All adjustments must be performed while safely stopped with the vehicle in neutral. The rider bears sole and absolute responsibility for vehicle operation and adherence to traffic laws at all times.
 
 ### Privacy Policy
-MyRide processes telemetry and navigation data **strictly locally on your device in real-time**:
-* Zero personal data, telemetry points, location coordinates, or notification contents are ever uploaded to remote servers or third-party ad networks.
-* Encrypted backup files remain strictly under your personal control.
+MyRide is **local-first** with no proprietary telemetry backend:
+* Motorcycle telemetry, ride history, service records, and notification mirroring are processed **locally on your device** — zero telemetry or ad-network tracking is sent to a MyRide server.
+* Map tiles, place search, and route requests connect directly to **Ola Maps** (using your configured API key) and **OpenStreetMap** over the internet.
+* Encrypted backup files remain strictly under your personal control (stored locally or in your own Google Drive when enabled).
 
 ### Trademark Notice
 * This software is an independent, community-developed open-source project.
@@ -550,4 +556,4 @@ MyRide processes telemetry and navigation data **strictly locally on your device
 * Product names, model designations (*Z900*, *Ninja*, *Versys*, *ZX-10R*, *ZX-6R*), and trademarks are referenced solely for nominative compatibility identification.
 
 ### License
-This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See the [LICENSE](LICENSE) file for complete details.
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See the [LICENSE](LICENSE) file and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for complete details and third-party attributions.

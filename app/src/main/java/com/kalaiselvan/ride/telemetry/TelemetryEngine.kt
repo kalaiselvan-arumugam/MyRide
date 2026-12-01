@@ -111,6 +111,12 @@ class TelemetryEngine private constructor(
     private var lastRecordedBreadcrumbLat: Double = 0.0
     private var lastRecordedBreadcrumbLon: Double = 0.0
     private var lastRecordedBreadcrumbTime: Long = 0L
+    private var lastLocationCallbackTime: Long = 0L
+
+    @Volatile
+    var isUiForeground: Boolean = false
+
+    private var disconnectNavStopJob: Job? = null
 
     private var lastSyncSavedTime: Long = 0L
     private var lastPeakSyncTime: Long = 0L
@@ -134,7 +140,7 @@ class TelemetryEngine private constructor(
         }
     }
 
-    fun startLocationTracking() {
+    fun startLocationTracking(forceRefresh: Boolean = false) {
         val hasPermission = ContextCompat.checkSelfPermission(
             context, Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(
@@ -148,86 +154,56 @@ class TelemetryEngine private constructor(
 
         try {
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
-            if (locationListener != null) return // Already active
+            val now = System.currentTimeMillis()
+            if (!forceRefresh && locationListener != null && (lastLocationCallbackTime > 0L && now - lastLocationCallbackTime < 20_000L)) {
+                return // Actively receiving fixes
+            }
+            locationListener?.let {
+                try { lm.removeUpdates(it) } catch (_: Exception) {}
+                locationListener = null
+            }
 
             val listener = object : LocationListener {
                 override fun onLocationChanged(loc: Location) {
-                    // Industry standard motorcycle telematics GPS filter:
-                    // 1) Discard non-GPS providers if GPS is active
-                    // 2) Discard poor accuracy fixes (> 45m). Pocketed phones / jackets typically exhibit 25m-40m accuracy.
-                    if (loc.accuracy > 45.0f) {
-                        return
-                    }
-
-                    if (_state.value.isBtConnected) {
-                        lastKnownRideLocation = loc
-                        if (sessionActive && sessionMovingStarted) {
-                            // Jitter / outlier spike filter:
-                            // Check distance and speed between consecutive raw fixes to reject teleports/cuts
-                            val now = System.currentTimeMillis()
-                            if (lastRecordedBreadcrumbTime > 0L) {
-                                val dtSec = (now - lastRecordedBreadcrumbTime) / 1000.0
-                                if (dtSec in 0.2..10.0) {
-                                    val results = FloatArray(1)
-                                    Location.distanceBetween(
-                                        lastRecordedBreadcrumbLat,
-                                        lastRecordedBreadcrumbLon,
-                                        loc.latitude,
-                                        loc.longitude,
-                                        results
-                                    )
-                                    val distMeters = results[0]
-                                    val impliedSpeedKmh = (distMeters / dtSec) * 3.6f
-                                    // If GPS jumped at > 160 km/h between two successive 1-2s fixes, reject as physical multipath jump
-                                    if (impliedSpeedKmh > 160f && distMeters > 40f) {
-                                        LogStore.logEvent("Rejected GPS outlier jump: ${distMeters}m in ${dtSec}s (${impliedSpeedKmh.toInt()} km/h)")
-                                        return
-                                    }
-                                }
-                            }
-
-                            lastRecordedBreadcrumbLat = loc.latitude
-                            lastRecordedBreadcrumbLon = loc.longitude
-                            lastRecordedBreadcrumbTime = now
-
-                            val leanAngle = if (_state.value.leanRight > _state.value.leanLeft) {
-                                _state.value.leanRight
-                            } else {
-                                -_state.value.leanLeft
-                            }
-                            // Read current live engine speed (or fallback to GPS speed if sensor lag)
-                            val liveSpeed = if (_state.value.speed > 0f) {
-                                _state.value.speed
-                            } else if (loc.hasSpeed() && loc.speed > 0f) {
-                                loc.speed * 3.6f // m/s to km/h
-                            } else {
-                                _state.value.targetSpeed
-                            }
-
-                            RideSessionRecorder.addBreadcrumb(
-                                lat = loc.latitude,
-                                lon = loc.longitude,
-                                speedKmh = liveSpeed,
-                                lean = leanAngle
-                            )
-                        }
-                    }
+                    lastLocationCallbackTime = System.currentTimeMillis()
+                    processRideLocation(loc)
                 }
                 override fun onProviderEnabled(provider: String) {}
                 override fun onProviderDisabled(provider: String) {}
             }
-            locationListener = listener
 
-            // Request GPS_PROVIDER as primary location service across the entire application
-            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+            // Prefer FUSED_PROVIDER (QUALITY_HIGH_ACCURACY) for standalone ride tracking so pocketed/urban
+            // rides get fast 1 Hz fixes; fall back cleanly to GPS_PROVIDER then NETWORK_PROVIDER.
+            var registeredProvider: String? = null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                lm.allProviders.contains(LocationManager.FUSED_PROVIDER)
+            ) {
+                try {
+                    val req = android.location.LocationRequest.Builder(1000L)
+                        .setQuality(android.location.LocationRequest.QUALITY_HIGH_ACCURACY)
+                        .setMinUpdateIntervalMillis(500L)
+                        .setMinUpdateDistanceMeters(0.0f)
+                        .build()
+                    lm.requestLocationUpdates(
+                        LocationManager.FUSED_PROVIDER,
+                        req,
+                        context.mainExecutor,
+                        listener
+                    )
+                    registeredProvider = LocationManager.FUSED_PROVIDER
+                } catch (_: Exception) {}
+            }
+            if (registeredProvider == null && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
                     1000L,
-                    2.0f,
+                    0.0f,
                     listener,
                     android.os.Looper.getMainLooper()
                 )
-            } else if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                registeredProvider = LocationManager.GPS_PROVIDER
+            }
+            if (registeredProvider == null && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.NETWORK_PROVIDER,
                     2000L,
@@ -235,10 +211,93 @@ class TelemetryEngine private constructor(
                     listener,
                     android.os.Looper.getMainLooper()
                 )
+                registeredProvider = LocationManager.NETWORK_PROVIDER
             }
-            LogStore.logEvent("GPS ride location tracking active (GPS_PROVIDER primary)")
+
+            if (registeredProvider != null) {
+                locationListener = listener
+                if (lastKnownRideLocation == null) {
+                    val cached = try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                            lm.allProviders.contains(LocationManager.FUSED_PROVIDER)
+                        ) {
+                            lm.getLastKnownLocation(LocationManager.FUSED_PROVIDER)
+                                ?: lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                        } else {
+                            lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                        }
+                    } catch (_: Exception) { null }
+                    if (cached != null && now - cached.time <= 60_000L && cached.accuracy <= 65.0f) {
+                        lastKnownRideLocation = cached
+                    }
+                }
+                LogStore.logEvent("GPS ride location tracking active ($registeredProvider)")
+            } else {
+                LogStore.logEvent("No enabled location provider available for ride tracking")
+            }
         } catch (e: Exception) {
             LogStore.logEvent("Failed to start GPS tracking: ${e.message}")
+        }
+    }
+
+    /**
+     * Feeds a validated location fix (from either our LocationListener or OlaNavEngine)
+     * into ride session breadcrumb capture.
+     */
+    fun processRideLocation(loc: Location) {
+        if (loc.accuracy > 65.0f) return
+        if (!_state.value.isBtConnected) return
+
+        val prevKnown = lastKnownRideLocation
+        if (prevKnown == null || loc.time >= prevKnown.time) {
+            lastKnownRideLocation = loc
+        }
+
+        if (sessionActive && sessionMovingStarted) {
+            val now = System.currentTimeMillis()
+            if (lastRecordedBreadcrumbTime > 0L) {
+                val dtSec = (now - lastRecordedBreadcrumbTime) / 1000.0
+                if (dtSec in 0.2..10.0) {
+                    val results = FloatArray(1)
+                    Location.distanceBetween(
+                        lastRecordedBreadcrumbLat,
+                        lastRecordedBreadcrumbLon,
+                        loc.latitude,
+                        loc.longitude,
+                        results
+                    )
+                    val distMeters = results[0]
+                    val impliedSpeedKmh = (distMeters / dtSec) * 3.6f
+                    if (impliedSpeedKmh > 320f && distMeters > 80f) {
+                        LogStore.logEvent("Rejected GPS outlier jump: ${distMeters}m in ${dtSec}s (${impliedSpeedKmh.toInt()} km/h)")
+                        return
+                    }
+                }
+            }
+
+            lastRecordedBreadcrumbLat = loc.latitude
+            lastRecordedBreadcrumbLon = loc.longitude
+            lastRecordedBreadcrumbTime = now
+
+            val leanAngle = if (_state.value.leanRight > _state.value.leanLeft) {
+                _state.value.leanRight
+            } else {
+                -_state.value.leanLeft
+            }
+            val liveSpeed = if (_state.value.speed > 0f) {
+                _state.value.speed
+            } else if (loc.hasSpeed() && loc.speed > 0f) {
+                loc.speed * 3.6f
+            } else {
+                _state.value.targetSpeed
+            }
+
+            RideSessionRecorder.addBreadcrumb(
+                lat = loc.latitude,
+                lon = loc.longitude,
+                speedKmh = liveSpeed,
+                lean = leanAngle
+            )
         }
     }
 
@@ -400,8 +459,15 @@ class TelemetryEngine private constructor(
 
     fun disconnect() {
         LogStore.logEvent("User tapped Disconnect Bluetooth")
+        disconnectNavStopJob?.cancel()
+        disconnectNavStopJob = null
         scanEngine?.stop()
         gattManager?.disconnect()
+        if (com.kalaiselvan.ride.navigation.OlaNavEngine.isNavigating.value) {
+            scope.launch(Dispatchers.Main) {
+                com.kalaiselvan.ride.navigation.OlaNavEngine.stopNavigation(context)
+            }
+        }
         onBikeDisconnected()
     }
 
@@ -426,6 +492,9 @@ class TelemetryEngine private constructor(
         sessionMaxWheelieAngle = 0f
         sessionMaxStoppieAngle = 0f
         sessionMaxGForce = 0f
+        lastRecordedBreadcrumbLat = 0.0
+        lastRecordedBreadcrumbLon = 0.0
+        lastRecordedBreadcrumbTime = 0L
 
         // Reset session metrics to zero for the connected state
         _state.value = _state.value.copy(
@@ -440,8 +509,14 @@ class TelemetryEngine private constructor(
 
         sessionTickerJob?.cancel()
         sessionTickerJob = scope.launch(Dispatchers.Default) {
+            var wakeLockRefreshTicks = 0
             while (isActive) {
                 delay(1000)
+                wakeLockRefreshTicks++
+                if (wakeLockRefreshTicks >= 600) {
+                    wakeLockRefreshTicks = 0
+                    BikeForegroundService.renewWakeLockIfRunning()
+                }
                 if (sessionActive && sessionMovingStarted && sessionStartTime > 0L) {
                     val now = System.currentTimeMillis()
                     val elapsedMs = now - sessionStartTime
@@ -493,7 +568,12 @@ class TelemetryEngine private constructor(
         val hasActuallyRidden = sessionMovingStarted && (finalDist >= 0.05 || (current.sessionDistanceKm >= 0.05) || durationSec >= 15L)
 
         if (hasActuallyRidden) {
-            // Final flush of peak achievements
+            // Final flush of peak achievements & latest known ride location
+            lastKnownRideLocation?.let { loc ->
+                if (System.currentTimeMillis() - loc.time <= 60_000L) {
+                    processRideLocation(loc)
+                }
+            }
             if (sessionMaxSpeed > 0f) appPrefs.updateTopSpeed(sessionMaxSpeed)
             if (sessionMaxGForce > 0.08f) appPrefs.updateMaxG(sessionMaxGForce)
             if (sessionMaxLeanLeft > 0f || sessionMaxLeanRight > 0f) appPrefs.updateMaxLean(sessionMaxLeanLeft, sessionMaxLeanRight)
@@ -542,6 +622,9 @@ class TelemetryEngine private constructor(
     private fun handleConnectionChange(status: ConnectionStatus) {
         when (status) {
             ConnectionStatus.CONNECTED -> {
+                disconnectNavStopJob?.cancel()
+                disconnectNavStopJob = null
+                val wasConnected = _state.value.isBtConnected
                 val devName = gattManager?.connectedDeviceName
                 val decodedModel = com.kalaiselvan.ride.bluetooth.BikeModelDecoder.decode(devName, appPrefs.userPreferences.value.bikeVin)
                 val verifiedName = if (decodedModel.isNotBlank()) decodedModel else devName
@@ -551,6 +634,10 @@ class TelemetryEngine private constructor(
                     connectedDeviceName = verifiedName,
                     bikeModelName = if (decodedModel.isNotBlank()) decodedModel else _state.value.bikeModelName
                 )
+                if (wasConnected) {
+                    // Already connected: never duplicate Connected notifications or reset live ride session
+                    return
+                }
                 startLocationTracking()
                 try {
                     BikeForegroundService.start(context)
@@ -562,6 +649,9 @@ class TelemetryEngine private constructor(
                 BackgroundBleScanner.disarm(context)
                 MaintenanceReminderNotifier.checkDistanceTriggerOnConnection(context, _state.value.currentOdo)
                 MaintenanceReminderNotifier.checkDailyDateTrigger(context)
+                if (!isUiForeground) {
+                    BackgroundBleScanner.launchApp(context)
+                }
             }
             ConnectionStatus.CONNECTING -> {
                 _state.value = _state.value.copy(
@@ -593,8 +683,20 @@ class TelemetryEngine private constructor(
         )
         // Decoupled: uses generic TelemetryState navigation status
         val isNavActive = _state.value.isNavActive
+        BikeForegroundService.resetConnectionAlert()
         if (isNavActive) {
             BikeForegroundService.updateNotification(context, "Navigating (Bike Disconnected)")
+            if (wasConnected && disconnectNavStopJob?.isActive != true) {
+                disconnectNavStopJob = scope.launch {
+                    delay(15_000L)
+                    if (!_state.value.isBtConnected && com.kalaiselvan.ride.navigation.OlaNavEngine.isNavigating.value) {
+                        LogStore.logEvent("TelemetryEngine: Bike remained disconnected for 15s -> Auto-ending navigation")
+                        withContext(Dispatchers.Main) {
+                            com.kalaiselvan.ride.navigation.OlaNavEngine.stopNavigation(context)
+                        }
+                    }
+                }
+            }
         } else {
             BikeForegroundService.stop(context)
         }
@@ -883,6 +985,11 @@ class TelemetryEngine private constructor(
                     sessionStartOdo = current.currentOdo
                 }
                 RideSessionRecorder.startSession(sessionStartOdo)
+                val seedLoc = lastKnownRideLocation
+                    ?: com.kalaiselvan.ride.navigation.OlaNavEngine.lastLocation.value
+                if (seedLoc != null && System.currentTimeMillis() - seedLoc.time <= 60_000L) {
+                    processRideLocation(seedLoc)
+                }
                 LogStore.logEvent("🏍️ Ride movement detected (${p.speed} km/h). Ride session started!")
             }
 
@@ -1006,9 +1113,12 @@ class TelemetryEngine private constructor(
 
         val now = System.currentTimeMillis()
 
-        // 1. Rev Limit / Shift Lamp Alert (with 3.5s cooldown)
+        // 1. Rev Limit / Shift Lamp Alert (warm up Audio HAL at 85% RPM so alert plays instantly at redline)
         if (prefs.audioRevLimitAlert) {
             val limitRpm = if (shiftLampRpm > 0) shiftLampRpm else 11000 // Z900 redline default
+            if (rpm >= limitRpm * 0.85f && rpm < limitRpm) {
+                com.kalaiselvan.ride.audio.AudioAlertManager.warmUpIfIdle()
+            }
             if (rpm >= limitRpm && (now - lastRevAlertTime > 3500L)) {
                 lastRevAlertTime = now
                 com.kalaiselvan.ride.audio.AudioAlertManager.playRevLimitAlert()

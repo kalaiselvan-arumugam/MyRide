@@ -27,6 +27,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Native Turn-by-Turn Navigation Engine for Ola Maps.
@@ -157,6 +163,17 @@ object OlaNavEngine {
     private val _lastLocation = MutableStateFlow<Location?>(null)
     val lastLocation: StateFlow<Location?> = _lastLocation.asStateFlow()
 
+    // Display-optimized rider location (map-matched to active lane while on route corridor)
+    private val _displayLocation = MutableStateFlow<Location?>(null)
+    val displayLocation: StateFlow<Location?> = _displayLocation.asStateFlow()
+
+    private val _hasStartedMoving = MutableStateFlow(false)
+    val hasStartedMoving: StateFlow<Boolean> = _hasStartedMoving.asStateFlow()
+
+    private val _stepTotalDistanceMeters = MutableStateFlow(0)
+    val stepTotalDistanceMeters: StateFlow<Int> = _stepTotalDistanceMeters.asStateFlow()
+
+    private var storedAppContext: Context? = null
     private var locationManager: LocationManager? = null
     private var navWakeLock: android.os.PowerManager.WakeLock? = null
     private var activeApiKey: String = ""
@@ -167,6 +184,12 @@ object OlaNavEngine {
     private var lastTftSendTime = 0L
     private var lastSentIcon = -1
     private var lastSentDist = -1
+    private var navStartLocation: OlaLatLng? = null
+    private var prevDisplacementLocation: Location? = null
+    private var lastTravelBearing: Float? = null
+    private var lastTravelBearingTimeMs: Long = 0L
+    private var routeCumDistances: DoubleArray = DoubleArray(0)
+    private var stepPolyIndices: IntArray = IntArray(0)
 
     private var celebrationJob: Job? = null
     private val _isRouteCelebrationActive = MutableStateFlow(false)
@@ -176,11 +199,39 @@ object OlaNavEngine {
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
-            // Discard very low accuracy fixes (> 35m) to prevent random distance jumping
-            if (location.hasAccuracy() && location.accuracy > 35.0f) {
+            // Discard coarse cell-tower / wildly inaccurate fixes (> 40m) to prevent lane jumping
+            if (location.hasAccuracy() && location.accuracy > 40.0f) {
                 return
             }
+            val nowMs = System.currentTimeMillis()
+            val prev = prevDisplacementLocation
+            if (prev != null) {
+                val movedMeters = prev.distanceTo(location)
+                if (movedMeters >= 5.0f) {
+                    val dispBearing = (prev.bearingTo(location) + 360f) % 360f
+                    lastTravelBearing = if (location.hasBearing() && (!location.hasSpeed() || location.speed >= 1.2f)) {
+                        location.bearing
+                    } else {
+                        dispBearing
+                    }
+                    lastTravelBearingTimeMs = nowMs
+                    prevDisplacementLocation = Location(location)
+                }
+            } else {
+                prevDisplacementLocation = Location(location)
+            }
+            if (location.hasBearing() && (!location.hasSpeed() || location.speed >= 1.5f)) {
+                lastTravelBearing = location.bearing
+                lastTravelBearingTimeMs = nowMs
+            }
+
             _lastLocation.value = location
+            if (!_isNavigating.value) {
+                _displayLocation.value = location
+            }
+            storedAppContext?.let { ctx ->
+                TelemetryEngine.getInstance(ctx).processRideLocation(location)
+            }
             if (_isNavigating.value) {
                 processLocationUpdate(location)
             }
@@ -201,7 +252,13 @@ object OlaNavEngine {
      */
     fun isLocationServiceEnabled(context: Context): Boolean {
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
-        return lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+        val hasFused = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            lm.allProviders.contains(LocationManager.FUSED_PROVIDER) && lm.isProviderEnabled(LocationManager.FUSED_PROVIDER)
+        } else {
+            false
+        }
+        return hasFused ||
+                lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
                 lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
     }
 
@@ -287,32 +344,59 @@ object OlaNavEngine {
 
     /**
      * Starts listening for device GPS location updates so the map has live rider coordinates
-     * even before navigation is started.
+     * even before navigation is started. Uses a single best provider (FUSED_PROVIDER on API 31+
+     * else GPS_PROVIDER, fallback NETWORK_PROVIDER) to eliminate dual-provider lane jumping.
      */
     @SuppressLint("MissingPermission")
     fun startLocationUpdates(context: Context) {
         if (!hasLocationPermission(context)) return
         val appContext = context.applicationContext
+        storedAppContext = appContext
         val lm = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
         locationManager = lm
 
         try {
-            val lastKnown = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-                ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            if (lastKnown != null) {
-                _lastLocation.value = lastKnown
+            val existing = _lastLocation.value
+            val bestLast = getBestRecentLastKnownLocation(lm)
+            if (bestLast != null && (existing == null || bestLast.time > existing.time)) {
+                _lastLocation.value = bestLast
+                if (!_isNavigating.value) {
+                    _displayLocation.value = bestLast
+                }
             }
 
+            try { lm.removeUpdates(locationListener) } catch (_: Exception) {}
+
+            var registered = false
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
                     1000L,
-                    1.0f,
+                    0.0f,
                     locationListener,
                     Looper.getMainLooper()
                 )
+                registered = true
             }
-            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+            if (!registered && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+                lm.allProviders.contains(LocationManager.FUSED_PROVIDER)
+            ) {
+                try {
+                    val req = android.location.LocationRequest.Builder(1000L)
+                        .setQuality(android.location.LocationRequest.QUALITY_HIGH_ACCURACY)
+                        .setMinUpdateIntervalMillis(500L)
+                        .setMinUpdateDistanceMeters(0.0f)
+                        .build()
+                    lm.requestLocationUpdates(
+                        LocationManager.FUSED_PROVIDER,
+                        req,
+                        appContext.mainExecutor,
+                        locationListener
+                    )
+                    registered = true
+                } catch (_: Exception) {}
+            }
+            if (!registered && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.NETWORK_PROVIDER,
                     2000L,
@@ -324,6 +408,22 @@ object OlaNavEngine {
         } catch (e: Exception) {
             LogStore.logEvent("Failed to start preview location updates: ${e.message}")
         }
+    }
+
+    private fun getBestRecentLastKnownLocation(lm: LocationManager): Location? {
+        val candidates = mutableListOf<Location>()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+            lm.allProviders.contains(LocationManager.FUSED_PROVIDER)
+        ) {
+            try { lm.getLastKnownLocation(LocationManager.FUSED_PROVIDER)?.let { candidates.add(it) } } catch (_: Exception) {}
+        }
+        try { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { candidates.add(it) } } catch (_: Exception) {}
+        if (candidates.isEmpty()) {
+            try { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)?.let { candidates.add(it) } } catch (_: Exception) {}
+        }
+        return candidates
+            .filter { !it.hasAccuracy() || it.accuracy <= 65.0f }
+            .maxByOrNull { it.time }
     }
 
     /**
@@ -338,10 +438,16 @@ object OlaNavEngine {
     }
 
     /**
-     * Manually updates last known location.
+     * Manually updates last known location only if newer than our current active fix.
      */
     fun updateLocationManually(location: Location) {
-        _lastLocation.value = location
+        val current = _lastLocation.value
+        if (current == null || location.time >= current.time) {
+            _lastLocation.value = location
+            if (!_isNavigating.value) {
+                _displayLocation.value = location
+            }
+        }
     }
 
     /**
@@ -359,9 +465,12 @@ object OlaNavEngine {
         }
 
         activeApiKey = apiKey
+        storedAppContext = context.applicationContext
         _currentRoute.value = route
+        prepareRouteGeometry(route)
         _currentStepIndex.value = 0
         _isNavigating.value = true
+        _hasStartedMoving.value = false
         _isRerouting.value = false
         _isWrongRoute.value = false
         offRouteCount = 0
@@ -371,17 +480,43 @@ object OlaNavEngine {
         lastTftSendTime = 0L
         lastSentIcon = -1
         lastSentDist = -1
+        navStartLocation = null
+        prevDisplacementLocation = null
+        lastTravelBearing = null
+        lastTravelBearingTimeMs = 0L
 
         val firstTarget = if (route.steps.size > 1) route.steps[1] else route.steps.firstOrNull()
+        val initialStepDist = if (route.steps.size > 1) route.steps[0].distanceMeters else (firstTarget?.distanceMeters ?: 0)
         if (firstTarget != null) {
             _currentInstruction.value = firstTarget.instruction
             _currentBikeIcon.value = firstTarget.bikeIcon
-            _distanceToNextTurn.value = if (route.steps.size > 1) route.steps[0].distanceMeters else firstTarget.distanceMeters
+            _distanceToNextTurn.value = initialStepDist
+            _stepTotalDistanceMeters.value = initialStepDist.coerceAtLeast(1)
+        } else {
+            _stepTotalDistanceMeters.value = 1
         }
         _totalRemainingDistanceMeters.value = route.totalDistanceMeters
 
-        // Ensure foreground service is running so OS doesn't kill GPS in pocket
+        TelemetryEngine.getInstance(context).updateNavigationState(
+            isActive = true,
+            instruction = _currentInstruction.value,
+            distanceMeters = _distanceToNextTurn.value,
+            iconId = _currentBikeIcon.value
+        )
+
+        // Ensure foreground service is running and promoted to LOCATION FGS type before screen locks
         BikeForegroundService.start(context)
+        BikeForegroundService.promoteLocationTypeIfEligible(context)
+
+        // Immediately push initial navigation frame to the bike TFT so display activates without waiting for GPS fix
+        if (firstTarget != null) {
+            dispatchTftFrame(
+                mode = 0,
+                icon = _currentBikeIcon.value,
+                distanceMeters = _distanceToNextTurn.value,
+                instruction = _currentInstruction.value
+            )
+        }
 
         val appContext = context.applicationContext
 
@@ -400,22 +535,15 @@ object OlaNavEngine {
             LogStore.logEvent("OlaNav: WakeLock acquire failed: ${e.message}")
         }
 
-        // Register GPS listener on ApplicationContext (Strictly HIGH-ACCURACY GPS ONLY to eliminate dual-provider distance jumps)
+        // Register GPS listener on ApplicationContext cleanly (remove preview listener first so NETWORK_PROVIDER never leaks in)
         val lm = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         locationManager = lm
 
         try {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
-                lm?.isProviderEnabled(LocationManager.FUSED_PROVIDER) == true
-            ) {
-                lm.requestLocationUpdates(
-                    LocationManager.FUSED_PROVIDER,
-                    1000L,
-                    0.0f,
-                    locationListener,
-                    Looper.getMainLooper()
-                )
-            } else if (lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true) {
+            try { lm?.removeUpdates(locationListener) } catch (_: Exception) {}
+
+            var registered = false
+            if (lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true) {
                 lm.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
                     1000L,
@@ -423,12 +551,36 @@ object OlaNavEngine {
                     locationListener,
                     Looper.getMainLooper()
                 )
+                registered = true
             }
-            // Fetch last known location to initialize immediately
-            val lastKnown = lm?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-            if (lastKnown != null) {
-                _lastLocation.value = lastKnown
-                processLocationUpdate(lastKnown)
+            if (!registered && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+                lm != null && lm.allProviders.contains(LocationManager.FUSED_PROVIDER)
+            ) {
+                try {
+                    val req = android.location.LocationRequest.Builder(1000L)
+                        .setQuality(android.location.LocationRequest.QUALITY_HIGH_ACCURACY)
+                        .setMinUpdateIntervalMillis(500L)
+                        .setMinUpdateDistanceMeters(0.0f)
+                        .build()
+                    lm.requestLocationUpdates(
+                        LocationManager.FUSED_PROVIDER,
+                        req,
+                        appContext.mainExecutor,
+                        locationListener
+                    )
+                    registered = true
+                } catch (_: Exception) {}
+            }
+
+            // Initialize location only if recent (<= 20s) and accurate; never feed stale cached fixes into nav logic
+            val recentKnown = lm?.let { getBestRecentLastKnownLocation(it) }
+                ?: _lastLocation.value
+            val nowMs = System.currentTimeMillis()
+            if (recentKnown != null && (nowMs - recentKnown.time <= 20_000L) && (!recentKnown.hasAccuracy() || recentKnown.accuracy <= 40.0f)) {
+                _lastLocation.value = recentKnown
+                _displayLocation.value = recentKnown
+                navStartLocation = OlaLatLng(recentKnown.latitude, recentKnown.longitude)
+                processLocationUpdate(recentKnown)
             }
         } catch (e: Exception) {
             LogStore.logEvent("Failed to register location updates: ${e.message}")
@@ -439,12 +591,63 @@ object OlaNavEngine {
     }
 
     /**
+     * Re-binds the active navigation location listener (e.g. after BikeForegroundService
+     * promotes to FOREGROUND_SERVICE_TYPE_LOCATION).
+     */
+    @SuppressLint("MissingPermission")
+    fun refreshLocationUpdates(context: Context) {
+        if (!_isNavigating.value || !hasLocationPermission(context)) return
+        val appContext = context.applicationContext
+        val lm = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
+        locationManager = lm
+        try {
+            try { lm.removeUpdates(locationListener) } catch (_: Exception) {}
+            var registered = false
+            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                lm.requestLocationUpdates(
+                    LocationManager.GPS_PROVIDER,
+                    1000L,
+                    0.0f,
+                    locationListener,
+                    Looper.getMainLooper()
+                )
+                registered = true
+            }
+            if (!registered && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+                lm.allProviders.contains(LocationManager.FUSED_PROVIDER)
+            ) {
+                try {
+                    val req = android.location.LocationRequest.Builder(1000L)
+                        .setQuality(android.location.LocationRequest.QUALITY_HIGH_ACCURACY)
+                        .setMinUpdateIntervalMillis(500L)
+                        .setMinUpdateDistanceMeters(0.0f)
+                        .build()
+                    lm.requestLocationUpdates(
+                        LocationManager.FUSED_PROVIDER,
+                        req,
+                        appContext.mainExecutor,
+                        locationListener
+                    )
+                    registered = true
+                } catch (_: Exception) {}
+            }
+        } catch (e: Exception) {
+            LogStore.logEvent("OlaNav: Failed to refresh location updates: ${e.message}")
+        }
+    }
+
+    /**
      * Stops active navigation, clears bike TFT screen, and unregisters GPS listener.
      */
     fun stopNavigation(context: Context) {
         _isNavigating.value = false
+        _hasStartedMoving.value = false
         _isRerouting.value = false
         _isWrongRoute.value = false
+        navStartLocation = null
+        routeCumDistances = DoubleArray(0)
+        stepPolyIndices = IntArray(0)
+        _displayLocation.value = _lastLocation.value
         celebrationJob?.cancel()
         celebrationJob = null
         _isRouteCelebrationActive.value = false
@@ -518,16 +721,20 @@ object OlaNavEngine {
                         if (closestStep != null) {
                             LogStore.logEvent("OlaNav: Rider took Alternative $idx ('${altRoute.summary}') -> Auto-switching active route!")
                             _currentRoute.value = altRoute
+                            prepareRouteGeometry(altRoute)
                             _selectedRouteIndex.value = idx
                             _currentStepIndex.value = stepIdx
+                            val tgtIdx = if (altRoute.steps.size > 1) (stepIdx + 1).coerceAtMost(altRoute.steps.size - 1) else 0
+                            _stepTotalDistanceMeters.value = altRoute.steps[stepIdx].distanceMeters.coerceAtLeast(1)
+                            lastSmoothedDist = -1
                             offRouteCount = 0
                             oppositeDirectionCount = 0
                             _isWrongRoute.value = false
 
                             triggerRoutePickedCelebration(
-                                icon = closestStep.bikeIcon,
+                                icon = altRoute.steps[tgtIdx].bikeIcon,
                                 distance = closestStep.distanceMeters,
-                                instruction = closestStep.instruction
+                                instruction = altRoute.steps[tgtIdx].instruction
                             )
                             return
                         }
@@ -535,6 +742,31 @@ object OlaNavEngine {
                 }
             }
         }
+
+        if (routeCumDistances.size != route.polyline.size) {
+            prepareRouteGeometry(route)
+        }
+
+        // Capture origin and track genuine rider departure (prevents false turn-imminent / progress jumps while stationary)
+        if (navStartLocation == null) {
+            navStartLocation = OlaLatLng(location.latitude, location.longitude)
+        }
+        val movedFromOrigin = navStartLocation?.let { startPt ->
+            haversineMeters(startPt.latitude, startPt.longitude, location.latitude, location.longitude)
+        } ?: 0.0
+        val speedMps = if (location.hasSpeed()) location.speed else 0.0f
+        if (!_hasStartedMoving.value && (speedMps >= 1.2f || movedFromOrigin >= 12.0 || _currentStepIndex.value > 0)) {
+            _hasStartedMoving.value = true
+        }
+        val journeyStarted = _hasStartedMoving.value
+
+        // Project onto route polyline for lane snapping, matched bearing, and accurate remaining distance
+        val projection = projectOntoPolyline(
+            lat = location.latitude,
+            lng = location.longitude,
+            polyline = route.polyline,
+            cumDistances = routeCumDistances
+        )
 
         var stepIndex = _currentStepIndex.value
         var targetIndex = if (steps.size > 1) (stepIndex + 1).coerceAtMost(steps.size - 1) else 0
@@ -550,95 +782,141 @@ object OlaNavEngine {
             targetStep.location.longitude,
             distResults
         )
-        val rawDistMeters = distResults[0].toInt()
+        var rawDistMeters = distResults[0].toInt()
 
-        // 2. Heading / Bearing Awareness (Reverse Travel Detection)
-        val targetLoc = Location("").apply {
-            latitude = targetStep.location.latitude
-            longitude = targetStep.location.longitude
+        // 2. Travel Heading / Opposite-Direction Detection against matched route tangent (not just target vertex)
+        val activeTravelBearing: Float? = when {
+            location.hasBearing() && (!location.hasSpeed() || location.speed >= 1.4f) -> location.bearing
+            lastTravelBearing != null && (System.currentTimeMillis() - lastTravelBearingTimeMs) <= 8000L && speedMps >= 1.2f -> lastTravelBearing
+            else -> null
         }
-        val bearingToTarget = location.bearingTo(targetLoc)
-        var isTravellingOpposite = false
 
-        if (location.hasSpeed() && location.speed > 1.2f && location.hasBearing()) {
-            var bearingDiff = Math.abs(location.bearing - bearingToTarget)
-            if (bearingDiff > 180f) bearingDiff = 360f - bearingDiff
-            if (bearingDiff > 115f) {
+        var isTravellingOpposite = false
+        if (activeTravelBearing != null && (speedMps >= 1.4f || movedFromOrigin >= 15.0)) {
+            val referenceBearing = if (route.polyline.size >= 2 && projection.perpDistMeters <= 50.0) {
+                projection.segmentBearing
+            } else {
+                bearingDegrees(location.latitude, location.longitude, targetStep.location.latitude, targetStep.location.longitude)
+            }
+            val bearingDiff = angularDifferenceDegrees(activeTravelBearing, referenceBearing)
+            if (bearingDiff > 110f) {
                 isTravellingOpposite = true
                 oppositeDirectionCount++
-                if (oppositeDirectionCount >= 4 && !_isRerouting.value) {
-                    LogStore.logEvent("OlaNav: Opposite direction detected ($bearingDiff° diff) for 4 consecutive fixes -> Auto-rerouting...")
+                if (oppositeDirectionCount >= 3 && !_isRerouting.value) {
+                    LogStore.logEvent("OlaNav: Opposite direction detected (${bearingDiff.toInt()}° vs route) for 3 fixes -> Auto-rerouting...")
                     triggerReroute(location, route.destinationLatLng, route.destinationName)
                 }
             } else {
                 oppositeDirectionCount = 0
             }
+        } else if (speedMps < 0.8f) {
+            // Do not decay or false-trigger opposite count while stationary
+            isTravellingOpposite = false
         }
 
         // 3. GPS 1 Hz Latency Dead-Reckoning Compensation
-        val speedMps = if (location.hasSpeed()) location.speed else 0.0f
         val latencyOffset = (speedMps * 0.9f).toInt()
         val compensatedDist = (rawDistMeters - latencyOffset).coerceAtLeast(0)
 
-        // 4. Maneuver Step Advancement
+        // 4. Destination Arrival Detection (checked directly against final destination & route end)
+        val distToDestMeters = haversineMeters(
+            location.latitude,
+            location.longitude,
+            route.destinationLatLng.latitude,
+            route.destinationLatLng.longitude
+        )
         val isFinalSegment = effectiveSegmentIndex >= steps.size - 2
-        val isDestinationArrived = (targetStep.bikeIcon == 43 || isFinalSegment) && rawDistMeters <= 15
+        val isDestinationArrived = journeyStarted && (
+            distToDestMeters <= 28.0 ||
+            ((targetStep.bikeIcon == 43 || isFinalSegment) && rawDistMeters <= 24)
+        )
 
-        if (!isDestinationArrived) {
-            val canAdvanceByDistance = !isTravellingOpposite && (compensatedDist <= 12 || rawDistMeters <= 12)
+        // 5. Maneuver Step Advancement (distance/heading OR crossing turn vertex along route polyline)
+        if (!isDestinationArrived && journeyStarted && !isTravellingOpposite) {
+            val canAdvanceByDistance = compensatedDist <= 18 || rawDistMeters <= 22
             var canAdvanceByHeading = false
+            var advancedToSegment: Int? = null
 
-            // Heading-based early advance: if within 35m of turn and bearing has already rotated toward next segment
-            if (!isTravellingOpposite && rawDistMeters <= 35 && (targetIndex + 1) < steps.size &&
-                location.hasBearing() && location.hasSpeed() && location.speed > 1.2f
-            ) {
-                val nextTargetLoc = Location("").apply {
-                    latitude = steps[targetIndex + 1].location.latitude
-                    longitude = steps[targetIndex + 1].location.longitude
-                }
-                val bearingToNext = location.bearingTo(nextTargetLoc)
-                var diffToNext = Math.abs(location.bearing - bearingToNext)
-                if (diffToNext > 180f) diffToNext = 360f - diffToNext
-                if (diffToNext < 40f) {
+            // Heading-based early advance: within 38m of turn and already heading along next leg
+            if (rawDistMeters <= 38 && (targetIndex + 1) < steps.size && activeTravelBearing != null) {
+                val bearingToNext = bearingDegrees(
+                    targetStep.location.latitude,
+                    targetStep.location.longitude,
+                    steps[targetIndex + 1].location.latitude,
+                    steps[targetIndex + 1].location.longitude
+                )
+                if (angularDifferenceDegrees(activeTravelBearing, bearingToNext) < 48f) {
                     canAdvanceByHeading = true
                 }
             }
 
-            if (canAdvanceByDistance || canAdvanceByHeading) {
-                val nextSegment = effectiveSegmentIndex + 1
-                if (nextSegment < steps.size) {
-                    _currentStepIndex.value = nextSegment
-                    effectiveSegmentIndex = nextSegment
-                    targetIndex = (effectiveSegmentIndex + 1).coerceAtMost(steps.size - 1)
-                    targetStep = steps[targetIndex]
-                    lastSmoothedDist = -1
-
-                    Location.distanceBetween(
-                        location.latitude,
-                        location.longitude,
-                        targetStep.location.latitude,
-                        targetStep.location.longitude,
-                        distResults
-                    )
-                    LogStore.logEvent("OlaNav: Step advanced to segment $effectiveSegmentIndex (Next maneuver: ${targetStep.instruction})")
+            // Polyline pass-through advance: if rider crossed past the target step's polyline vertex along the route
+            if (route.polyline.size >= 2 && projection.perpDistMeters <= 35.0 && stepPolyIndices.size == steps.size) {
+                val targetPolyIdx = stepPolyIndices[targetIndex]
+                if (projection.segmentIndex > targetPolyIdx) {
+                    var matchedStepIdx = effectiveSegmentIndex
+                    for (s in targetIndex until steps.size - 1) {
+                        if (projection.segmentIndex >= stepPolyIndices[s]) {
+                            matchedStepIdx = s
+                        } else {
+                            break
+                        }
+                    }
+                    if (matchedStepIdx > effectiveSegmentIndex) {
+                        advancedToSegment = matchedStepIdx
+                    }
                 }
+            }
+
+            val nextSegment = advancedToSegment ?: if (canAdvanceByDistance || canAdvanceByHeading) {
+                (effectiveSegmentIndex + 1).coerceAtMost(steps.size - 1)
+            } else {
+                effectiveSegmentIndex
+            }
+
+            if (nextSegment > effectiveSegmentIndex && nextSegment < steps.size) {
+                _currentStepIndex.value = nextSegment
+                effectiveSegmentIndex = nextSegment
+                targetIndex = (effectiveSegmentIndex + 1).coerceAtMost(steps.size - 1)
+                targetStep = steps[targetIndex]
+                lastSmoothedDist = -1
+
+                Location.distanceBetween(
+                    location.latitude,
+                    location.longitude,
+                    targetStep.location.latitude,
+                    targetStep.location.longitude,
+                    distResults
+                )
+                rawDistMeters = distResults[0].toInt()
+                val stepLen = steps[effectiveSegmentIndex].distanceMeters
+                _stepTotalDistanceMeters.value = maxOf(stepLen, rawDistMeters, 1)
+                LogStore.logEvent("OlaNav: Step advanced to segment $effectiveSegmentIndex (Next maneuver: ${targetStep.instruction})")
             }
         }
 
-        // 5. Monotonic Distance Jitter Smoothing
-        val currentRaw = distResults[0].toInt()
-        val currentCompensated = (currentRaw - latencyOffset).coerceAtLeast(0)
-        var displayDist = if (isDestinationArrived) 0 else currentCompensated
+        // Keep step denominator at least as large as initial step distance so progress moves monotonically from 0%
+        if (effectiveSegmentIndex == 0 && _stepTotalDistanceMeters.value <= 1) {
+            _stepTotalDistanceMeters.value = maxOf(steps[0].distanceMeters, rawDistMeters, 1)
+        }
 
-        if (!isDestinationArrived) {
+        // 6. Monotonic Distance Jitter Smoothing
+        val currentCompensated = (rawDistMeters - latencyOffset).coerceAtLeast(0)
+        var displayDist = when {
+            isDestinationArrived -> 0
+            !journeyStarted && effectiveSegmentIndex == 0 -> maxOf(rawDistMeters, steps[0].distanceMeters.takeIf { it > 0 && abs(rawDistMeters - it) <= 15 } ?: rawDistMeters)
+            else -> currentCompensated
+        }
+
+        if (!isDestinationArrived && journeyStarted) {
             if (effectiveSegmentIndex == lastProcessedStepIndex && lastSmoothedDist > 0 && !isTravellingOpposite) {
                 if (displayDist > lastSmoothedDist + 15) {
                     // Suppress erratic upward jump caused by GPS noise
                     displayDist = (lastSmoothedDist * 0.65f + displayDist * 0.35f).toInt()
                 }
             }
-            if (displayDist <= 10) {
-                displayDist = 0 // Clean snap at turn apex
+            if (displayDist <= 8) {
+                displayDist = 0 // Clean snap at turn apex once moving
             }
             lastSmoothedDist = displayDist
         }
@@ -651,16 +929,24 @@ object OlaNavEngine {
         _currentBikeIcon.value = displayIcon
         _currentInstruction.value = displayInstruction
 
-        // Live Total Remaining Distance calculation
-        var remainingMeters = displayDist
-        for (i in (targetIndex + 1) until steps.size) {
-            remainingMeters += steps[i].distanceMeters
+        // 7. Live Total Remaining Distance calculation (starts at 0% progress when stationary at origin)
+        val remainingMeters = if (isDestinationArrived) {
+            0
+        } else if (!journeyStarted && effectiveSegmentIndex == 0) {
+            route.totalDistanceMeters
+        } else {
+            calculateRemainingDistanceMeters(
+                route = route,
+                targetIndex = targetIndex,
+                distToTarget = displayDist,
+                projection = projection
+            )
         }
         _totalRemainingDistanceMeters.value = remainingMeters
 
-        // 6. Off-Route Detection (> 30m from polyline for 2 consecutive GPS updates)
-        val minPolylineDist = computeDistanceToPolyline(location, route.polyline)
-        if (minPolylineDist > 30.0) {
+        // 8. Off-Route Detection (> 30m perpendicular distance from polyline for 2 consecutive moving updates)
+        val minPolylineDist = projection.perpDistMeters
+        if (journeyStarted && minPolylineDist > 30.0) {
             offRouteCount++
             if (offRouteCount >= 2 && !_isRerouting.value && !isDestinationArrived) {
                 triggerReroute(location, route.destinationLatLng, route.destinationName)
@@ -672,7 +958,23 @@ object OlaNavEngine {
         // Rider is on wrong route if traveling opposite direction or rerouting
         _isWrongRoute.value = isTravellingOpposite || offRouteCount >= 2 || _isRerouting.value
 
-        // 7. Stream Frame 0x14 to bike TFT Meter (do not disturb if celebration is active)
+        // 9. Update map-matched rider display coordinate & lane heading (only snap accurate fixes)
+        val displayLoc = Location(location)
+        val isAccurateForSnap = !location.hasAccuracy() || location.accuracy <= 25.0f
+        if (route.polyline.size >= 2 && minPolylineDist <= 25.0 && isAccurateForSnap) {
+            displayLoc.latitude = projection.snappedPoint.latitude
+            displayLoc.longitude = projection.snappedPoint.longitude
+            displayLoc.bearing = if (isTravellingOpposite && activeTravelBearing != null) {
+                activeTravelBearing
+            } else {
+                projection.segmentBearing
+            }
+        } else if (activeTravelBearing != null) {
+            displayLoc.bearing = activeTravelBearing
+        }
+        _displayLocation.value = displayLoc
+
+        // 10. Stream Frame 0x14 to bike TFT Meter (do not disturb if celebration is active)
         if (celebrationJob?.isActive != true) {
             dispatchTftFrame(
                 mode = if (isDestinationArrived) 2 else 0,
@@ -747,8 +1049,13 @@ object OlaNavEngine {
             val origin = OlaLatLng(currentLocation.latitude, currentLocation.longitude)
 
             // Forward-projected waypoint (100m ahead) forces Ola Maps to route forward along the rider's direction of travel
-            val forwardWp = if (currentLocation.hasBearing() && currentLocation.hasSpeed() && currentLocation.speed > 1.2f) {
-                val bearingRad = Math.toRadians(currentLocation.bearing.toDouble())
+            val rerouteBearing: Float? = when {
+                currentLocation.hasBearing() && (!currentLocation.hasSpeed() || currentLocation.speed >= 1.2f) -> currentLocation.bearing
+                lastTravelBearing != null && (System.currentTimeMillis() - lastTravelBearingTimeMs) <= 10_000L -> lastTravelBearing
+                else -> null
+            }
+            val forwardWp = if (rerouteBearing != null) {
+                val bearingRad = Math.toRadians(rerouteBearing.toDouble())
                 val distKm = 0.100
                 val earthRadius = 6371.0
                 val lat1 = Math.toRadians(currentLocation.latitude)
@@ -768,7 +1075,9 @@ object OlaNavEngine {
             result.onSuccess { newRoute ->
                 LogStore.logEvent("OlaNav: Reroute successful! New route: ${newRoute.totalDistanceMeters}m")
                 _currentRoute.value = newRoute
+                prepareRouteGeometry(newRoute)
                 _isRerouting.value = false
+                lastSmoothedDist = -1
                 offRouteCount = 0
                 oppositeDirectionCount = 0
                 _isWrongRoute.value = false
@@ -776,10 +1085,12 @@ object OlaNavEngine {
                 val (closestStep, stepIdx) = findClosestForwardStep(currentLocation, newRoute)
                 if (closestStep != null) {
                     _currentStepIndex.value = stepIdx
+                    val tgtIdx = if (newRoute.steps.size > 1) (stepIdx + 1).coerceAtMost(newRoute.steps.size - 1) else 0
+                    _stepTotalDistanceMeters.value = newRoute.steps[stepIdx].distanceMeters.coerceAtLeast(1)
                     triggerRoutePickedCelebration(
-                        icon = closestStep.bikeIcon,
+                        icon = newRoute.steps[tgtIdx].bikeIcon,
                         distance = closestStep.distanceMeters,
-                        instruction = closestStep.instruction
+                        instruction = newRoute.steps[tgtIdx].instruction
                     )
                 } else {
                     _currentStepIndex.value = 0
@@ -872,42 +1183,178 @@ object OlaNavEngine {
     }
 
     /**
-     * Computes the perpendicular distance in meters from the rider's coordinate to the nearest polyline segment.
+     * Exact perpendicular distance from rider location to the nearest segment of the polyline.
      */
     private fun computeDistanceToPolyline(location: Location, polyline: List<OlaLatLng>): Double {
         if (polyline.isEmpty()) return 0.0
-        if (polyline.size == 1) {
-            val res = FloatArray(1)
-            Location.distanceBetween(
-                location.latitude,
-                location.longitude,
-                polyline[0].latitude,
-                polyline[0].longitude,
-                res
+        val cum = computeCumulativeDistances(polyline)
+        return projectOntoPolyline(location.latitude, location.longitude, polyline, cum).perpDistMeters
+    }
+
+    internal data class PolylineProjection(
+        val snappedPoint: OlaLatLng,
+        val segmentIndex: Int,
+        val perpDistMeters: Double,
+        val segmentBearing: Float,
+        val remainingPolylineMeters: Double,
+        val totalPolylineMeters: Double
+    )
+
+    private fun prepareRouteGeometry(route: OlaRoute) {
+        routeCumDistances = computeCumulativeDistances(route.polyline)
+        stepPolyIndices = computeStepPolylineIndices(route.steps, route.polyline)
+    }
+
+    internal fun computeCumulativeDistances(polyline: List<OlaLatLng>): DoubleArray {
+        if (polyline.isEmpty()) return DoubleArray(0)
+        val cum = DoubleArray(polyline.size)
+        for (i in 1 until polyline.size) {
+            cum[i] = cum[i - 1] + haversineMeters(
+                polyline[i - 1].latitude, polyline[i - 1].longitude,
+                polyline[i].latitude, polyline[i].longitude
             )
-            return res[0].toDouble()
+        }
+        return cum
+    }
+
+    internal fun computeStepPolylineIndices(steps: List<OlaManeuver>, polyline: List<OlaLatLng>): IntArray {
+        if (steps.isEmpty()) return IntArray(0)
+        if (polyline.size < 2) return IntArray(steps.size) { 0 }
+        val result = IntArray(steps.size)
+        var searchStart = 0
+        for (s in steps.indices) {
+            val stepLoc = steps[s].location
+            var bestIdx = searchStart
+            var bestDist = Double.MAX_VALUE
+            for (i in searchStart until polyline.size) {
+                val d = haversineMeters(stepLoc.latitude, stepLoc.longitude, polyline[i].latitude, polyline[i].longitude)
+                if (d < bestDist) {
+                    bestDist = d
+                    bestIdx = i
+                }
+            }
+            result[s] = bestIdx
+            searchStart = bestIdx
+        }
+        return result
+    }
+
+    internal fun projectOntoPolyline(
+        lat: Double,
+        lng: Double,
+        polyline: List<OlaLatLng>,
+        cumDistances: DoubleArray = computeCumulativeDistances(polyline)
+    ): PolylineProjection {
+        if (polyline.isEmpty()) {
+            return PolylineProjection(OlaLatLng(lat, lng), 0, 0.0, 0f, 0.0, 0.0)
+        }
+        if (polyline.size == 1) {
+            val pt = polyline[0]
+            val d = haversineMeters(lat, lng, pt.latitude, pt.longitude)
+            return PolylineProjection(pt, 0, d, 0f, 0.0, 0.0)
         }
 
-        var minDistance = Double.MAX_VALUE
-        val pLat = location.latitude
-        val pLng = location.longitude
-        val res = FloatArray(1)
+        val totalPoly = cumDistances.lastOrNull() ?: 0.0
+        val latScale = 111_320.0
+        val cosLat = cos(Math.toRadians(lat)).coerceAtLeast(0.01)
+        val lngScale = 111_320.0 * cosLat
 
-        // Sample nearby polyline points and segment midpoints to prevent false off-route spikes on long straightaways
-        val step = if (polyline.size > 500) 2 else 1
-        for (i in 0 until polyline.size - 1 step step) {
-            val pt1 = polyline[i]
-            val pt2 = polyline[i + 1]
-            Location.distanceBetween(pLat, pLng, pt1.latitude, pt1.longitude, res)
-            if (res[0] < minDistance) {
-                minDistance = res[0].toDouble()
+        var bestSegIdx = 0
+        var bestT = 0.0
+        var bestDistSq = Double.MAX_VALUE
+        var bestSnappedLat = polyline[0].latitude
+        var bestSnappedLng = polyline[0].longitude
+
+        for (i in 0 until polyline.size - 1) {
+            val a = polyline[i]
+            val b = polyline[i + 1]
+            val ax = (a.longitude - lng) * lngScale
+            val ay = (a.latitude - lat) * latScale
+            val bx = (b.longitude - lng) * lngScale
+            val by = (b.latitude - lat) * latScale
+
+            val dx = bx - ax
+            val dy = by - ay
+            val lenSq = dx * dx + dy * dy
+            val t = if (lenSq > 1e-9) {
+                ((-(ax * dx + ay * dy)) / lenSq).coerceIn(0.0, 1.0)
+            } else {
+                0.0
             }
-            Location.distanceBetween(pLat, pLng, (pt1.latitude + pt2.latitude) / 2.0, (pt1.longitude + pt2.longitude) / 2.0, res)
-            if (res[0] < minDistance) {
-                minDistance = res[0].toDouble()
+            val px = ax + t * dx
+            val py = ay + t * dy
+            val distSq = px * px + py * py
+            if (distSq < bestDistSq) {
+                bestDistSq = distSq
+                bestSegIdx = i
+                bestT = t
+                bestSnappedLat = a.latitude + t * (b.latitude - a.latitude)
+                bestSnappedLng = a.longitude + t * (b.longitude - a.longitude)
             }
         }
-        return minDistance
+
+        val aBest = polyline[bestSegIdx]
+        val bBest = polyline[bestSegIdx + 1]
+        val segLen = haversineMeters(aBest.latitude, aBest.longitude, bBest.latitude, bBest.longitude)
+        val traveled = (if (bestSegIdx < cumDistances.size) cumDistances[bestSegIdx] else 0.0) + bestT * segLen
+        val remainingPoly = (totalPoly - traveled).coerceAtLeast(0.0)
+        val segBearing = bearingDegrees(aBest.latitude, aBest.longitude, bBest.latitude, bBest.longitude)
+        val perpDist = sqrt(bestDistSq)
+
+        return PolylineProjection(
+            snappedPoint = OlaLatLng(bestSnappedLat, bestSnappedLng),
+            segmentIndex = bestSegIdx,
+            perpDistMeters = perpDist,
+            segmentBearing = segBearing,
+            remainingPolylineMeters = remainingPoly,
+            totalPolylineMeters = totalPoly
+        )
+    }
+
+    internal fun calculateRemainingDistanceMeters(
+        route: OlaRoute,
+        targetIndex: Int,
+        distToTarget: Int,
+        projection: PolylineProjection
+    ): Int {
+        if (route.totalDistanceMeters <= 0) return 0
+        if (route.polyline.size >= 2 && projection.totalPolylineMeters > 1.0 && projection.perpDistMeters <= 60.0) {
+            val scaled = (projection.remainingPolylineMeters / projection.totalPolylineMeters) * route.totalDistanceMeters
+            return scaled.roundToInt().coerceIn(0, route.totalDistanceMeters)
+        }
+        // Fallback when off-route or polyline unavailable: include targetIndex itself (fixes skipped leg bug)
+        var remaining = distToTarget
+        for (i in targetIndex until route.steps.size) {
+            remaining += route.steps[i].distanceMeters
+        }
+        return remaining.coerceIn(0, route.totalDistanceMeters)
+    }
+
+    internal fun angularDifferenceDegrees(a: Float, b: Float): Float {
+        var diff = abs((a - b + 360f) % 360f)
+        if (diff > 180f) diff = 360f - diff
+        return diff
+    }
+
+    internal fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val r = 6_371_000.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val a = sin(dLat / 2) * sin(dLat / 2) +
+            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) *
+            sin(dLon / 2) * sin(dLon / 2)
+        val c = 2 * atan2(sqrt(a), sqrt((1.0 - a).coerceAtLeast(0.0)))
+        return r * c
+    }
+
+    internal fun bearingDegrees(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Float {
+        val phi1 = Math.toRadians(lat1)
+        val phi2 = Math.toRadians(lat2)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val y = sin(dLon) * cos(phi2)
+        val x = cos(phi1) * sin(phi2) - sin(phi1) * cos(phi2) * cos(dLon)
+        val deg = Math.toDegrees(atan2(y, x)).toFloat()
+        return (deg + 360f) % 360f
     }
 
     private fun hasLocationPermission(context: Context): Boolean {

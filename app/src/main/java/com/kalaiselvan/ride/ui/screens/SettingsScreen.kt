@@ -73,6 +73,7 @@ import com.kalaiselvan.ride.theme.*
 import com.kalaiselvan.ride.ui.components.FlatIcon
 import com.kalaiselvan.ride.ui.components.FlatIconType
 import com.kalaiselvan.ride.ui.components.LegalDisclaimerDialog
+import com.kalaiselvan.ride.ui.components.OpenSourceLicensesDialog
 import com.kalaiselvan.ride.ui.theme.neumorphicCircleOuter
 import com.kalaiselvan.ride.ui.theme.neumorphicInner
 import com.kalaiselvan.ride.ui.theme.neumorphicOuter
@@ -108,6 +109,7 @@ fun SettingsScreen(
     var devTapCount by remember { mutableIntStateOf(0) }
     var devLastTapTime by remember { mutableLongStateOf(0L) }
     var showLegalDisclaimer by remember { mutableStateOf(false) }
+    var showLicensesDialog by remember { mutableStateOf(false) }
     var showBrandDialog by remember { mutableStateOf(false) }
     var brandInput by remember { mutableStateOf(userPrefs.customBrandName) }
     var isNotifListenerEnabled by remember { mutableStateOf(isNotificationServiceEnabled(context)) }
@@ -1696,162 +1698,6 @@ fun SettingsScreen(
         }
         }
 
-        // ── 3. Developer Mode Card (Visible when unlocked) ──────────
-        if (com.kalaiselvan.ride.dev.DevFeatureProviderImpl.isDevFeatureSupported && userPrefs.isDevUnlocked) {
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .neumorphicOuter(cornerRadius = 14.dp, blurRadius = 8.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { isDevModeExpanded = !isDevModeExpanded }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(
-                            text = "DEVELOPER OPTIONS",
-                            color = RpmOrange,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.sp
-                        )
-                        Text(
-                            text = if (isDevModeExpanded) "Raw CAN/GATT trace & simulation tools" else "Hex & Diagnostic Tools Active",
-                            color = TextMuted.copy(alpha = 0.6f),
-                            fontSize = 10.sp
-                        )
-                    }
-                    FlatIcon(
-                        type = if (isDevModeExpanded) FlatIconType.CHEVRON_UP else FlatIconType.CHEVRON_DOWN,
-                        tint = RpmOrange,
-                        size = 18.dp
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = isDevModeExpanded,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        SettingToggleRow(
-                            label = "Show Developer & Hex Tab",
-                            checked = userPrefs.isDevUnlocked,
-                            onCheckedChange = { 
-                                appPrefs.setDevUnlocked(it)
-                                if (!it) {
-                                    Toast.makeText(context, "Developer Mode Locked & Hidden", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // ── 4. Legal & Compliance Card ──────────────────────────────
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .neumorphicOuter(cornerRadius = 14.dp, blurRadius = 8.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(if (isLegalExpanded) RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp) else RoundedCornerShape(14.dp))
-                    .clickable { isLegalExpanded = !isLegalExpanded }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text(
-                        text = "LEGAL & SAFETY COMPLIANCE",
-                        color = TextMuted,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp
-                    )
-                    Text(
-                        text = if (isLegalExpanded) "Review safety disclaimers & closed-course policy" else "Terms of Use & Closed-Course Policy",
-                        color = TextMuted.copy(alpha = 0.6f),
-                        fontSize = 10.sp
-                    )
-                }
-                FlatIcon(
-                    type = if (isLegalExpanded) FlatIconType.CHEVRON_UP else FlatIconType.CHEVRON_DOWN,
-                    tint = TextMuted,
-                    size = 18.dp
-                )
-            }
-
-            AnimatedVisibility(
-                visible = isLegalExpanded,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showLegalDisclaimer = true }
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(
-                                text = "Safety Disclaimer & Liability",
-                                color = TextMain,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "Review terms of use, data latency warnings & closed-course limitations",
-                                color = TextMuted,
-                                fontSize = 10.sp,
-                                modifier = Modifier.padding(top = 2.dp)
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .padding(start = 12.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0x2E00E676))
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "VIEW",
-                                color = RpmGreen,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         Spacer(modifier = Modifier.height(24.dp))
 
         // ── ⚗ Experimental Card ──────────────────────────────────────
@@ -2535,6 +2381,207 @@ fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(24.dp))
 
+        // ── 4. Legal & Compliance Card ──────────────────────────────
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .neumorphicOuter(cornerRadius = 14.dp, blurRadius = 8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(if (isLegalExpanded) RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp) else RoundedCornerShape(14.dp))
+                    .clickable { isLegalExpanded = !isLegalExpanded }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = "LEGAL & SAFETY COMPLIANCE",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.sp
+                    )
+                    Text(
+                        text = if (isLegalExpanded) "Review safety disclaimers, licenses & privacy" else "Safety Disclaimer, GPL-3.0 Licenses & Privacy",
+                        color = TextMuted.copy(alpha = 0.6f),
+                        fontSize = 10.sp
+                    )
+                }
+                FlatIcon(
+                    type = if (isLegalExpanded) FlatIconType.CHEVRON_UP else FlatIconType.CHEVRON_DOWN,
+                    tint = TextMuted,
+                    size = 18.dp
+                )
+            }
+
+            AnimatedVisibility(
+                visible = isLegalExpanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showLegalDisclaimer = true }
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Safety Disclaimer & Liability",
+                                color = TextMain,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Review terms of use, latency warnings & liability limits",
+                                color = TextMuted,
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .padding(start = 12.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0x2E00E676))
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "VIEW",
+                                color = RpmGreen,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Divider()
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showLicensesDialog = true }
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Licenses, Trademarks & Privacy",
+                                color = TextMain,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "GPL-3.0, Leaflet/OSM attributions, non-affiliation & privacy",
+                                color = TextMuted,
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .padding(start = 12.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0x2E00E676))
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "VIEW",
+                                color = RpmGreen,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── 3. Developer Mode Card (Visible when unlocked) ──────────
+        if (com.kalaiselvan.ride.dev.DevFeatureProviderImpl.isDevFeatureSupported && userPrefs.isDevUnlocked) {
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .neumorphicOuter(cornerRadius = 14.dp, blurRadius = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { isDevModeExpanded = !isDevModeExpanded }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = "DEVELOPER OPTIONS",
+                            color = RpmOrange,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 2.sp
+                        )
+                        Text(
+                            text = if (isDevModeExpanded) "Raw CAN/GATT trace & simulation tools" else "Hex & Diagnostic Tools Active",
+                            color = TextMuted.copy(alpha = 0.6f),
+                            fontSize = 10.sp
+                        )
+                    }
+                    FlatIcon(
+                        type = if (isDevModeExpanded) FlatIconType.CHEVRON_UP else FlatIconType.CHEVRON_DOWN,
+                        tint = RpmOrange,
+                        size = 18.dp
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = isDevModeExpanded,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        SettingToggleRow(
+                            label = "Show Developer & Hex Tab",
+                            checked = userPrefs.isDevUnlocked,
+                            onCheckedChange = { 
+                                appPrefs.setDevUnlocked(it)
+                                if (!it) {
+                                    Toast.makeText(context, "Developer Mode Locked & Hidden", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+
         // ── 5. Developer / About Card ────────────────────────────────
         Column(
             modifier = Modifier
@@ -2559,7 +2606,7 @@ fun SettingsScreen(
                         letterSpacing = 2.sp
                     )
                     Text(
-                        text = if (isAboutExpanded) "App version & author information" else "MyRide Native Telemetry",
+                        text = if (isAboutExpanded) "App version, license & author information" else "MyRide Native Telemetry • GNU GPL v3.0",
                         color = TextMuted.copy(alpha = 0.6f),
                         fontSize = 10.sp
                     )
@@ -3029,6 +3076,12 @@ fun SettingsScreen(
         LegalDisclaimerDialog(
             isMandatory = false,
             onDismiss = { showLegalDisclaimer = false }
+        )
+    }
+
+    if (showLicensesDialog) {
+        OpenSourceLicensesDialog(
+            onDismiss = { showLicensesDialog = false }
         )
     }
 
