@@ -274,8 +274,13 @@ MyRide delivers turn directions directly to your motorcycle's TFT instrument clu
 ```
 
 ### Option A: Built-in Interactive Map (Ola Maps)
-1. In **SETTINGS**, enter your Ola Maps API Key and select **Ola Maps (In-App Routing)**.
-2. The **MAP** tab appears on the bottom navigation bar:
+1. **Get a Free-Tier Ola Maps API Key**:
+   * Visit the **[Ola Maps Developer Platform](https://maps.olakrutrim.com/)** (or **[Krutrim Cloud](https://cloud.krutrim.com/)**), and sign in or create a free developer account.
+   * In the Krutrim Cloud sidebar, open **Ola Maps → Maps Credentials** and click **New Credentials**.
+   * Enter a project name and description (newly created credentials are automatically linked to the free tier).
+   * Open the created credential and copy your **API Key** (if domain/referrer whitelisting is enabled, allow `https://api.olamaps.io/` or leave unrestricted for personal mobile use).
+2. In MyRide **SETTINGS**, paste your Ola Maps API Key, tap Save, and select **Ola Maps (In-App Routing)** as the Navigation Source.
+3. The **MAP** tab appears on the bottom navigation bar:
    * Interactive vector road map with smooth camera tracking.
    * Auto-suggest place and address search.
    * Recent destination quick-start list.
