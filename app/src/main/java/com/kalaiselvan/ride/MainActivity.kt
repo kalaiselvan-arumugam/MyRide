@@ -161,9 +161,11 @@ class MainActivity : ComponentActivity() {
         val appPrefs = com.kalaiselvan.ride.preferences.AppPreferences.getInstance(this)
         if (appPrefs.userPreferences.value.hasAcceptedDisclaimer) {
             val bm = getSystemService(android.bluetooth.BluetoothManager::class.java)
-            if (bm?.adapter?.isEnabled == true && engine.state.value.isBtConnected) {
+            if (bm?.adapter?.isEnabled == true &&
+                (engine.state.value.isBtConnected || engine.state.value.isNavActive || engine.isActivelyReconnecting())
+            ) {
                 if (!com.kalaiselvan.ride.bluetooth.BikeForegroundService.isRunning) {
-                    com.kalaiselvan.ride.bluetooth.BikeForegroundService.start(applicationContext)
+                    com.kalaiselvan.ride.bluetooth.BikeForegroundService.start(applicationContext, allowConnecting = true)
                 } else {
                     com.kalaiselvan.ride.bluetooth.BikeForegroundService.promoteLocationTypeIfEligible(applicationContext)
                 }

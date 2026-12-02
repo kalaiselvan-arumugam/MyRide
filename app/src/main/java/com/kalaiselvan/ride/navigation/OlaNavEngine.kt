@@ -176,6 +176,7 @@ object OlaNavEngine {
     private var storedAppContext: Context? = null
     private var locationManager: LocationManager? = null
     private var navWakeLock: android.os.PowerManager.WakeLock? = null
+    private var lastNavWakeLockRenewMs: Long = 0L
     private var activeApiKey: String = ""
     private var offRouteCount = 0
     private var oppositeDirectionCount = 0
@@ -191,6 +192,16 @@ object OlaNavEngine {
     private var routeCumDistances: DoubleArray = DoubleArray(0)
     private var stepPolyIndices: IntArray = IntArray(0)
 
+    data class TftNavSnapshot(
+        val mode: Int,
+        val icon: Int,
+        val distanceMeters: Int,
+        val unit: Int,
+        val instruction: String
+    )
+    @Volatile
+    private var latestTftSnapshot: TftNavSnapshot? = null
+
     private var celebrationJob: Job? = null
     private val _isRouteCelebrationActive = MutableStateFlow(false)
     val isRouteCelebrationActive: StateFlow<Boolean> = _isRouteCelebrationActive.asStateFlow()
@@ -199,7 +210,7 @@ object OlaNavEngine {
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
-            // Discard coarse cell-tower / wildly inaccurate fixes (> 40m) to prevent lane jumping
+            // Discard coarse / low-accuracy fixes (> 40m) to prevent lane jumping
             if (location.hasAccuracy() && location.accuracy > 40.0f) {
                 return
             }
@@ -342,6 +353,58 @@ object OlaNavEngine {
         } catch (_: Exception) { null }
     }
 
+    @SuppressLint("MissingPermission")
+    private fun registerSingleBestProvider(
+        lm: LocationManager,
+        appContext: Context,
+        allowNetworkFallback: Boolean
+    ): Boolean {
+        try { lm.removeUpdates(locationListener) } catch (_: Exception) {}
+
+        // Stick to pure satellite GNSS (GPS_PROVIDER) first so cellular/Wi-Fi fusion never pulls
+        // turn-by-turn navigation onto parallel roads; fall back to FUSED_PROVIDER only if GPS is unavailable.
+        if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+            lm.requestLocationUpdates(
+                LocationManager.GPS_PROVIDER,
+                1000L,
+                0.0f,
+                locationListener,
+                Looper.getMainLooper()
+            )
+            return true
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+            lm.allProviders.contains(LocationManager.FUSED_PROVIDER) &&
+            lm.isProviderEnabled(LocationManager.FUSED_PROVIDER)
+        ) {
+            try {
+                val req = android.location.LocationRequest.Builder(1000L)
+                    .setQuality(android.location.LocationRequest.QUALITY_HIGH_ACCURACY)
+                    .setMinUpdateIntervalMillis(500L)
+                    .setMinUpdateDistanceMeters(0.0f)
+                    .build()
+                lm.requestLocationUpdates(
+                    LocationManager.FUSED_PROVIDER,
+                    req,
+                    appContext.mainExecutor,
+                    locationListener
+                )
+                return true
+            } catch (_: Exception) {}
+        }
+        if (allowNetworkFallback && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+            lm.requestLocationUpdates(
+                LocationManager.NETWORK_PROVIDER,
+                2000L,
+                2.0f,
+                locationListener,
+                Looper.getMainLooper()
+            )
+            return true
+        }
+        return false
+    }
+
     /**
      * Starts listening for device GPS location updates so the map has live rider coordinates
      * even before navigation is started. Uses a single best provider (FUSED_PROVIDER on API 31+
@@ -365,46 +428,7 @@ object OlaNavEngine {
                 }
             }
 
-            try { lm.removeUpdates(locationListener) } catch (_: Exception) {}
-
-            var registered = false
-            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                lm.requestLocationUpdates(
-                    LocationManager.GPS_PROVIDER,
-                    1000L,
-                    0.0f,
-                    locationListener,
-                    Looper.getMainLooper()
-                )
-                registered = true
-            }
-            if (!registered && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
-                lm.allProviders.contains(LocationManager.FUSED_PROVIDER)
-            ) {
-                try {
-                    val req = android.location.LocationRequest.Builder(1000L)
-                        .setQuality(android.location.LocationRequest.QUALITY_HIGH_ACCURACY)
-                        .setMinUpdateIntervalMillis(500L)
-                        .setMinUpdateDistanceMeters(0.0f)
-                        .build()
-                    lm.requestLocationUpdates(
-                        LocationManager.FUSED_PROVIDER,
-                        req,
-                        appContext.mainExecutor,
-                        locationListener
-                    )
-                    registered = true
-                } catch (_: Exception) {}
-            }
-            if (!registered && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                lm.requestLocationUpdates(
-                    LocationManager.NETWORK_PROVIDER,
-                    2000L,
-                    2.0f,
-                    locationListener,
-                    Looper.getMainLooper()
-                )
-            }
+            registerSingleBestProvider(lm, appContext, allowNetworkFallback = true)
         } catch (e: Exception) {
             LogStore.logEvent("Failed to start preview location updates: ${e.message}")
         }
@@ -510,66 +534,35 @@ object OlaNavEngine {
 
         // Immediately push initial navigation frame to the bike TFT so display activates without waiting for GPS fix
         if (firstTarget != null) {
+            latestTftSnapshot = TftNavSnapshot(
+                mode = 0,
+                icon = _currentBikeIcon.value,
+                distanceMeters = _distanceToNextTurn.value,
+                unit = 1,
+                instruction = _currentInstruction.value
+            )
             dispatchTftFrame(
                 mode = 0,
                 icon = _currentBikeIcon.value,
                 distanceMeters = _distanceToNextTurn.value,
                 instruction = _currentInstruction.value
             )
+        } else {
+            latestTftSnapshot = null
         }
 
         val appContext = context.applicationContext
 
         // Acquire dedicated navigation WakeLock so CPU does not sleep when phone is locked
-        try {
-            val pm = appContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-            if (navWakeLock == null) {
-                navWakeLock = pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "MyRide:OlaNavWakeLock")?.apply {
-                    setReferenceCounted(false)
-                }
-            }
-            if (navWakeLock?.isHeld != true) {
-                navWakeLock?.acquire(30 * 60 * 1000L) // 30-minute safety timeout
-            }
-        } catch (e: Exception) {
-            LogStore.logEvent("OlaNav: WakeLock acquire failed: ${e.message}")
-        }
+        renewNavWakeLock(appContext)
 
         // Register GPS listener on ApplicationContext cleanly (remove preview listener first so NETWORK_PROVIDER never leaks in)
         val lm = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         locationManager = lm
 
         try {
-            try { lm?.removeUpdates(locationListener) } catch (_: Exception) {}
-
-            var registered = false
-            if (lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true) {
-                lm.requestLocationUpdates(
-                    LocationManager.GPS_PROVIDER,
-                    1000L,
-                    0.0f,
-                    locationListener,
-                    Looper.getMainLooper()
-                )
-                registered = true
-            }
-            if (!registered && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
-                lm != null && lm.allProviders.contains(LocationManager.FUSED_PROVIDER)
-            ) {
-                try {
-                    val req = android.location.LocationRequest.Builder(1000L)
-                        .setQuality(android.location.LocationRequest.QUALITY_HIGH_ACCURACY)
-                        .setMinUpdateIntervalMillis(500L)
-                        .setMinUpdateDistanceMeters(0.0f)
-                        .build()
-                    lm.requestLocationUpdates(
-                        LocationManager.FUSED_PROVIDER,
-                        req,
-                        appContext.mainExecutor,
-                        locationListener
-                    )
-                    registered = true
-                } catch (_: Exception) {}
+            if (lm != null) {
+                registerSingleBestProvider(lm, appContext, allowNetworkFallback = false)
             }
 
             // Initialize location only if recent (<= 20s) and accurate; never feed stale cached fixes into nav logic
@@ -590,6 +583,26 @@ object OlaNavEngine {
         return true
     }
 
+    fun renewNavWakeLock(context: Context? = storedAppContext) {
+        if (!_isNavigating.value) return
+        val appContext = context?.applicationContext ?: return
+        try {
+            val pm = appContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            if (navWakeLock == null) {
+                navWakeLock = pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "MyRide:OlaNavWakeLock")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            val nowElapsed = android.os.SystemClock.elapsedRealtime()
+            if (navWakeLock?.isHeld != true || (nowElapsed - lastNavWakeLockRenewMs) >= 10 * 60 * 1000L) {
+                navWakeLock?.acquire(30 * 60 * 1000L) // Refresh 30-minute safety timeout continuously on long rides
+                lastNavWakeLockRenewMs = nowElapsed
+            }
+        } catch (e: Exception) {
+            LogStore.logEvent("OlaNav: WakeLock acquire failed: ${e.message}")
+        }
+    }
+
     /**
      * Re-binds the active navigation location listener (e.g. after BikeForegroundService
      * promotes to FOREGROUND_SERVICE_TYPE_LOCATION).
@@ -601,36 +614,7 @@ object OlaNavEngine {
         val lm = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
         locationManager = lm
         try {
-            try { lm.removeUpdates(locationListener) } catch (_: Exception) {}
-            var registered = false
-            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                lm.requestLocationUpdates(
-                    LocationManager.GPS_PROVIDER,
-                    1000L,
-                    0.0f,
-                    locationListener,
-                    Looper.getMainLooper()
-                )
-                registered = true
-            }
-            if (!registered && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
-                lm.allProviders.contains(LocationManager.FUSED_PROVIDER)
-            ) {
-                try {
-                    val req = android.location.LocationRequest.Builder(1000L)
-                        .setQuality(android.location.LocationRequest.QUALITY_HIGH_ACCURACY)
-                        .setMinUpdateIntervalMillis(500L)
-                        .setMinUpdateDistanceMeters(0.0f)
-                        .build()
-                    lm.requestLocationUpdates(
-                        LocationManager.FUSED_PROVIDER,
-                        req,
-                        appContext.mainExecutor,
-                        locationListener
-                    )
-                    registered = true
-                } catch (_: Exception) {}
-            }
+            registerSingleBestProvider(lm, appContext, allowNetworkFallback = false)
         } catch (e: Exception) {
             LogStore.logEvent("OlaNav: Failed to refresh location updates: ${e.message}")
         }
@@ -644,6 +628,8 @@ object OlaNavEngine {
         _hasStartedMoving.value = false
         _isRerouting.value = false
         _isWrongRoute.value = false
+        latestTftSnapshot = null
+        lastNavWakeLockRenewMs = 0L
         navStartLocation = null
         routeCumDistances = DoubleArray(0)
         stepPolyIndices = IntArray(0)
@@ -670,17 +656,17 @@ object OlaNavEngine {
 
         // Send Frame 0x14 Mode 3 (Nav Clear) to bike TFT
         BikeGattManager.instance?.sendNavigationData(3, 0xFF, 0, 0x0F)
-        TelemetryEngine.getInstance(context).updateNavigationState(
+        val engine = TelemetryEngine.getInstance(context)
+        engine.updateNavigationState(
             isActive = false,
             instruction = "",
             distanceMeters = 0,
             iconId = 0
         )
 
-        val isBikeConnected = TelemetryEngine.getInstance(context).state.value.isBtConnected
-        if (!isBikeConnected) {
+        if (!engine.state.value.isBtConnected && !engine.isActivelyReconnecting()) {
             BikeForegroundService.stop(context)
-        } else {
+        } else if (engine.state.value.isBtConnected) {
             BikeForegroundService.updateNotification(context, "Connected to Bike")
         }
 
@@ -698,13 +684,8 @@ object OlaNavEngine {
         val steps = route.steps
         if (steps.isEmpty()) return
 
-        // 0. Intelligent Candidate Auto-Adoption:
         // Periodic WakeLock renewal while navigating actively
-        try {
-            if (_isNavigating.value && navWakeLock?.isHeld != true) {
-                navWakeLock?.acquire(30 * 60 * 1000L)
-            }
-        } catch (_: Exception) {}
+        renewNavWakeLock()
 
         // If rider steers onto any alternative candidate route already loaded, seamlessly switch active guidance!
         val candidates = _candidateRoutes.value
@@ -986,16 +967,37 @@ object OlaNavEngine {
     }
 
     /**
-     * Forces an immediate re-send of Frame 0x14 to the bike TFT display.
-     * Used when reconnecting after BLE drops or when a phone call finishes,
-     * bypassing the distance-change rate limiter.
+     * Thread-safe snapshot of the current navigation state for the 1 Hz BLE TFT heartbeat.
+     * Returns null when not navigating or while a route-adopted celebration flash is running.
+     */
+    fun getCurrentTftSnapshot(): TftNavSnapshot? {
+        if (!_isNavigating.value || celebrationJob?.isActive == true) return null
+        return latestTftSnapshot ?: TftNavSnapshot(
+            mode = 0,
+            icon = _currentBikeIcon.value,
+            distanceMeters = _distanceToNextTurn.value,
+            unit = 1,
+            instruction = _currentInstruction.value
+        )
+    }
+
+    /**
+     * Forces an immediate re-send of Frame 0x14 to the bike TFT display using the latest snapshot
+     * (safe to call from any thread without re-running GPS geometry / off-route state machine).
      */
     fun forceRefreshTft() {
-        if (!_isNavigating.value) return
-        lastSentIcon = -1
-        lastSentDist = -1
-        lastTftSendTime = 0L
-        _lastLocation.value?.let { processLocationUpdate(it) }
+        val snap = getCurrentTftSnapshot() ?: return
+        if (BikeGattManager.instance?.isPhoneCallOngoing() == true) return
+        lastSentIcon = snap.icon
+        lastSentDist = snap.distanceMeters
+        lastTftSendTime = System.currentTimeMillis()
+        BikeGattManager.instance?.sendNavigationData(
+            mode = snap.mode,
+            icon = snap.icon,
+            distance = snap.distanceMeters,
+            unit = snap.unit,
+            instruction = snap.instruction
+        )
     }
 
     /**
@@ -1003,8 +1005,16 @@ object OlaNavEngine {
      * Rate-limited to 1 Hz unless icon changes, near turn apex (<=25m), or distance drops >= 15m.
      */
     private fun dispatchTftFrame(mode: Int, icon: Int, distanceMeters: Int, instruction: String) {
+        latestTftSnapshot = TftNavSnapshot(
+            mode = mode,
+            icon = icon,
+            distanceMeters = distanceMeters,
+            unit = 1,
+            instruction = instruction
+        )
+
         // If a phone call is actively ringing/in-call on the bike dash, or celebrating route pick, pause sending 0x14
-        if (BikeGattManager.instance?.isCallActive == true || celebrationJob?.isActive == true) {
+        if (BikeGattManager.instance?.isPhoneCallOngoing() == true || celebrationJob?.isActive == true) {
             return
         }
 

@@ -186,7 +186,7 @@ class BluetoothStateReceiver : BroadcastReceiver() {
         lastAutoConnectTimestamp = now
 
         val engine = TelemetryEngine.getInstance(context)
-        if (!engine.state.value.isBtConnected && !engine.state.value.isBtConnecting) {
+        if (!engine.state.value.isBtConnected && !engine.isGattBusyConnecting()) {
             val savedMac = AppPreferences.getInstance(context).userPreferences.value.lastBikeMac
             val connectMac = targetMac.takeIf { !it.isNullOrBlank() } ?: savedMac
             if (!connectMac.isNullOrBlank()) {
@@ -198,7 +198,7 @@ class BluetoothStateReceiver : BroadcastReceiver() {
             BikeForegroundService.start(context, allowConnecting = true)
         }
 
-        if (!engine.isUiForeground) {
+        if (!engine.isUiForeground && BikeGattManager.instance?.isPhoneCallOngoing() != true) {
             BackgroundBleScanner.launchApp(context)
         }
     }

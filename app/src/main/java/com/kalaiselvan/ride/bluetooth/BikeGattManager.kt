@@ -88,15 +88,35 @@ class BikeGattManager(
     val isConnected: Boolean
         get() = writeChar != null
 
+    @Volatile
+    var isDirectConnectInProgress: Boolean = false
+        private set
+
+    @Volatile
+    var isActivelyReconnecting: Boolean = false
+        private set
+
+    @Volatile
+    var isGattConnectedOrHandshaking: Boolean = false
+        private set
+
+    fun isConnectingOrConnected(): Boolean =
+        isConnected || isGattConnectedOrHandshaking || isDirectConnectInProgress
+
+    var onReconnectStandbyEntered: (() -> Unit)? = null
+
     private var seqCounter: Int = 0
     private var heartbeatJob: Job? = null
     private var watchdogJob: Job? = null
+    private var reconnectJob: Job? = null
 
     data class NavState(val mode: Int, val icon: Int, val distance: Int, val unit: Int)
     @Volatile private var activeNavState: NavState? = null
 
     @Volatile
     private var lastDataTimestamp: Long = System.currentTimeMillis()
+    @Volatile
+    private var rssiProbePendingSince: Long = 0L
 
     // ── Serialized Two-Lane Queue State ──
     private data class QueuedFrame(val data: ByteArray, val label: String)
@@ -107,14 +127,22 @@ class BikeGattManager(
         data class Action(val name: String, val block: () -> Unit) : GattOp()
     }
 
+    private val queueLock = Any()
     private val urgentQueue = ArrayDeque<QueuedFrame>()
     private val normalQueue = ArrayDeque<GattOp>()
     @Volatile private var busy: Boolean = false
     @Volatile private var waiting: Int = WAIT_NONE
+    @Volatile private var currentOpToken: Long = 0L
     private var busyRetries: Int = 0
     private var opTimeoutJob: Job? = null
     private var directConnectTimeoutJob: Job? = null
     private var mtuFallbackJob: Job? = null
+
+    @Volatile private var manualDisconnect: Boolean = false
+    @Volatile private var servicesDiscoveryStarted: Boolean = false
+    @Volatile private var handshakeStarted: Boolean = false
+    @Volatile private var lastConnectionPriorityApplied: Int = -1
+    @Volatile private var lastPhoneStatusSentMs: Long = 0L
 
     private var lastConnectTime: Long = 0L
     private var consecutiveRapidDisconnects: Int = 0
@@ -142,23 +170,152 @@ class BikeGattManager(
         private const val WAIT_DESCRIPTOR = 2
         private const val WRITE_BUSY = 201 // BluetoothStatusCodes.ERROR_GATT_WRITE_REQUEST_BUSY
         private const val OP_TIMEOUT_MS = 3000L
-        private const val MAX_AUTO_RECONNECT_ATTEMPTS = 10
+        private const val DIRECT_CONNECT_TIMEOUT_MS = 10000L
+        private const val MAX_AUTO_RECONNECT_ATTEMPTS = BleConnectionPolicy.MAX_ACTIVE_RECONNECT_ATTEMPTS
 
         var instance: BikeGattManager? = null
             private set
     }
 
+    private fun desiredConnectionPriority(): Int {
+        return if (isPhoneCallOngoing()) {
+            BluetoothGatt.CONNECTION_PRIORITY_BALANCED
+        } else {
+            BluetoothGatt.CONNECTION_PRIORITY_HIGH
+        }
+    }
+
+    private fun applyConnectionPriorityIfNeeded(gatt: BluetoothGatt?) {
+        if (gatt == null || gatt !== bluetoothGatt) return
+        val desired = desiredConnectionPriority()
+        if (lastConnectionPriorityApplied != desired) {
+            try {
+                gatt.requestConnectionPriority(desired)
+                lastConnectionPriorityApplied = desired
+                val label = if (desired == BluetoothGatt.CONNECTION_PRIORITY_BALANCED) "BALANCED (call active)" else "HIGH"
+                LogStore.logEvent("Requested BLE CONNECTION_PRIORITY_$label")
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun startServiceDiscoveryOnce(gatt: BluetoothGatt) {
+        if (gatt !== bluetoothGatt || servicesDiscoveryStarted) return
+        servicesDiscoveryStarted = true
+        mtuFallbackJob?.cancel()
+        mtuFallbackJob = null
+        val ok = try {
+            gatt.discoverServices()
+        } catch (_: Exception) {
+            false
+        }
+        if (!ok) {
+            LogStore.logEvent("discoverServices() returned false; closing GATT to avoid zombie link.")
+            handleGattLinkDrop(gatt, BluetoothGatt.GATT_FAILURE, wasError = true)
+        }
+    }
+
+    private fun closeGattSafely(gatt: BluetoothGatt?, callDisconnect: Boolean) {
+        if (gatt == null) return
+        try {
+            if (callDisconnect) {
+                gatt.disconnect()
+            }
+        } catch (_: Exception) {}
+        try {
+            gatt.close()
+        } catch (_: Exception) {}
+    }
+
+    private fun handleGattLinkDrop(gatt: BluetoothGatt, status: Int, wasError: Boolean) {
+        val duration = if (lastConnectTime > 0L) {
+            android.os.SystemClock.elapsedRealtime() - lastConnectTime
+        } else {
+            0L
+        }
+        if (lastConnectTime > 0L && duration < 5000L) {
+            consecutiveRapidDisconnects++
+        } else {
+            consecutiveRapidDisconnects = 0
+        }
+        if (wasError) {
+            LogStore.logEvent("GATT Status Error: $status (rapidBounces=$consecutiveRapidDisconnects)")
+        } else {
+            LogStore.logEvent("GATT Disconnected (connected for ${duration / 1000}s, rapidBounces=$consecutiveRapidDisconnects).")
+        }
+
+        cleanUpConnection()
+        closeGattSafely(gatt, callDisconnect = wasError)
+        bluetoothGatt = null
+
+        val mac = lastMac ?: AppPreferences.getInstance(context).userPreferences.value.lastBikeMac
+        val hasValidMac = mac.isNotBlank() && BluetoothAdapter.checkBluetoothAddress(mac)
+        val callOngoing = isPhoneCallOngoing()
+
+        if (!manualDisconnect && hasValidMac) {
+            consecutiveFailedConnects++
+            if (BleConnectionPolicy.shouldContinueActiveReconnect(
+                    attempt = consecutiveFailedConnects,
+                    manualDisconnect = manualDisconnect,
+                    callOngoing = callOngoing
+                )
+            ) {
+                isActivelyReconnecting = true
+                onConnectionChanged(if (wasError) ConnectionStatus.FAILED else ConnectionStatus.DISCONNECTED)
+                val delayMs = BleConnectionPolicy.computeReconnectDelayMs(
+                    attempt = consecutiveFailedConnects,
+                    rapidBounces = consecutiveRapidDisconnects,
+                    lastStatus = status,
+                    callOngoing = callOngoing
+                )
+                LogStore.logEvent("Auto-Reconnect: scheduling direct attempt $consecutiveFailedConnects (call=$callOngoing) in ${delayMs}ms for $mac...")
+                BackgroundBleScanner.arm(context)
+                reconnectJob?.cancel()
+                reconnectJob = scope.launch {
+                    delay(delayMs)
+                    if (!manualDisconnect) {
+                        connect(mac, isAutoConnect = false, isDirect = true)
+                    }
+                }
+                return
+            } else {
+                LogStore.logEvent("Auto-Reconnect capped after $consecutiveFailedConnects attempts. Entering zero-battery BLE standby.")
+            }
+        }
+
+        isActivelyReconnecting = false
+        onConnectionChanged(if (wasError) ConnectionStatus.FAILED else ConnectionStatus.DISCONNECTED)
+        BackgroundBleScanner.arm(context)
+        onReconnectStandbyEntered?.invoke()
+    }
+
     private val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            if (gatt !== bluetoothGatt) {
+                LogStore.logEvent("Ignoring stale onConnectionStateChange(status=$status, state=$newState) for closed/replaced GATT.")
+                if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    closeGattSafely(gatt, callDisconnect = false)
+                }
+                return
+            }
+
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    isGattConnectedOrHandshaking = true
+                    isDirectConnectInProgress = false
+                    isActivelyReconnecting = false
+                    servicesDiscoveryStarted = false
+                    handshakeStarted = false
+                    lastConnectionPriorityApplied = -1
                     lastConnectTime = android.os.SystemClock.elapsedRealtime()
                     consecutiveRapidDisconnects = 0
                     consecutiveFailedConnects = 0
                     directConnectTimeoutJob?.cancel()
                     directConnectTimeoutJob = null
-                    gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
-                    LogStore.logEvent("GATT Connected! Requested CONNECTION_PRIORITY_HIGH. Negotiating MTU 247...")
+                    reconnectJob?.cancel()
+                    reconnectJob = null
+
+                    applyConnectionPriorityIfNeeded(gatt)
+                    LogStore.logEvent("GATT Connected! Negotiating MTU 247...")
                     onConnectionChanged(ConnectionStatus.CONNECTING)
                     retryCount = 0
 
@@ -167,167 +324,120 @@ class BikeGattManager(
                     mtuFallbackJob?.cancel()
                     mtuFallbackJob = scope.launch {
                         delay(1200)
-                        if (bluetoothGatt != null && writeChar == null) {
+                        if (gatt === bluetoothGatt && writeChar == null && !servicesDiscoveryStarted) {
                             LogStore.logEvent("MTU negotiation timeout or unsupported by dash. Discovering services directly...")
-                            bluetoothGatt?.discoverServices()
+                            startServiceDiscoveryOnce(gatt)
                         }
                     }
 
-                    val mtuRequested = gatt.requestMtu(247)
+                    val mtuRequested = try { gatt.requestMtu(247) } catch (_: Exception) { false }
                     if (!mtuRequested) {
                         LogStore.logEvent("requestMtu(247) returned false, discovering services immediately...")
-                        mtuFallbackJob?.cancel()
-                        mtuFallbackJob = null
-                        gatt.discoverServices()
+                        startServiceDiscoveryOnce(gatt)
                     }
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                    val duration = android.os.SystemClock.elapsedRealtime() - lastConnectTime
-                    if (duration < 5000L) {
-                        consecutiveRapidDisconnects++
-                    } else {
-                        consecutiveRapidDisconnects = 0
-                    }
-                    LogStore.logEvent("GATT Disconnected (connected for ${duration / 1000}s, rapidBounces=$consecutiveRapidDisconnects).")
-                    cleanUpConnection()
-                    onConnectionChanged(ConnectionStatus.DISCONNECTED)
-                    try {
-                        gatt.disconnect()
-                        gatt.close()
-                    } catch (_: Exception) {}
-                    bluetoothGatt = null
-
-                    // Auto-Standby with backoff: If connection rapidly disconnected, back off to let BT controller settle
-                    val mac = lastMac ?: AppPreferences.getInstance(context).userPreferences.value.lastBikeMac
-                    if (mac.isNotBlank() && BluetoothAdapter.checkBluetoothAddress(mac)) {
-                        consecutiveFailedConnects++
-                        if (consecutiveFailedConnects > MAX_AUTO_RECONNECT_ATTEMPTS) {
-                            LogStore.logEvent("Auto-connect capped after $consecutiveFailedConnects attempts. Entering standby, delegating to hardware BLE scanner.")
-                            BackgroundBleScanner.arm(context)
-                        } else {
-                            val delayMs = when {
-                                consecutiveRapidDisconnects >= 3 -> 10000L
-                                consecutiveRapidDisconnects >= 2 -> 6000L
-                                consecutiveRapidDisconnects >= 1 -> 3500L
-                                else -> 2000L
-                            }
-                            LogStore.logEvent("Auto-Standby: Arming background GATT auto-connect attempt $consecutiveFailedConnects/$MAX_AUTO_RECONNECT_ATTEMPTS in ${delayMs}ms for $mac...")
-                            scope.launch {
-                                delay(delayMs)
-                                connect(mac, isAutoConnect = true)
-                            }
-                        }
-                    }
+                    handleGattLinkDrop(gatt, status, wasError = false)
                 }
             } else {
-                val duration = android.os.SystemClock.elapsedRealtime() - lastConnectTime
-                if (duration < 5000L) {
-                    consecutiveRapidDisconnects++
-                } else {
-                    consecutiveRapidDisconnects = 0
-                }
-                LogStore.logEvent("GATT Status Error: $status (rapidBounces=$consecutiveRapidDisconnects)")
-                cleanUpConnection()
-                try {
-                    gatt.disconnect()
-                    gatt.close()
-                } catch (_: Exception) {}
-                bluetoothGatt = null
-                onConnectionChanged(ConnectionStatus.FAILED)
-
-                val mac = lastMac ?: AppPreferences.getInstance(context).userPreferences.value.lastBikeMac
-                if (mac.isNotBlank() && BluetoothAdapter.checkBluetoothAddress(mac)) {
-                    consecutiveFailedConnects++
-                    if (consecutiveFailedConnects > MAX_AUTO_RECONNECT_ATTEMPTS) {
-                        LogStore.logEvent("Auto-connect capped after $consecutiveFailedConnects attempts. Entering standby, delegating to hardware BLE scanner.")
-                        BackgroundBleScanner.arm(context)
-                    } else {
-                        val delayMs = when {
-                            consecutiveRapidDisconnects >= 3 -> 12000L
-                            consecutiveRapidDisconnects >= 2 -> 7000L
-                            status == 133 -> 4000L
-                            else -> 3000L
-                        }
-                        LogStore.logEvent("Auto-Standby: Re-engaging auto-connect attempt $consecutiveFailedConnects/$MAX_AUTO_RECONNECT_ATTEMPTS in ${delayMs / 1000}s for $mac...")
-                        scope.launch {
-                            delay(delayMs)
-                            connect(mac, isAutoConnect = true)
-                        }
-                    }
-                } else {
-                    LogStore.logEvent("No saved MAC. Arming background hardware BLE scanner.")
-                    BackgroundBleScanner.arm(context)
-                }
+                handleGattLinkDrop(gatt, status, wasError = true)
             }
         }
 
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
-            mtuFallbackJob?.cancel()
-            mtuFallbackJob = null
+            if (gatt !== bluetoothGatt) return
             LogStore.logEvent("MTU set to $mtu (status=$status). Discovering bike services...")
-            gatt.discoverServices()
+            startServiceDiscoveryOnce(gatt)
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-            if (status == BluetoothGatt.GATT_SUCCESS) {
-                val service = gatt.getService(SERVICE_UUID)
-                if (service != null) {
-                    writeChar = service.getCharacteristic(CONTROL_UUID)
-                    LogStore.logEvent("Bike Service located. Subscribing to telemetry notifications via queue...")
+            if (gatt !== bluetoothGatt) return
+            if (handshakeStarted) return
 
-                    NOTIFY_UUIDS.forEach { uuid ->
-                        val char = service.getCharacteristic(uuid)
-                        if (char != null) {
-                            gatt.setCharacteristicNotification(char, true)
-                            val desc = char.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"))
-                            if (desc != null) {
-                                enqueueDesc(desc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE, "CCCD ${uuid.toString().substring(0, 8)}")
-                            }
-                        }
-                    }
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                LogStore.logEvent("Service discovery failed (status=$status). Tearing down half-open GATT link.")
+                handleGattLinkDrop(gatt, status, wasError = true)
+                return
+            }
 
-                    // Any additional notify characteristics
-                    service.characteristics.filter {
-                        it.uuid !in NOTIFY_UUIDS && (it.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0
-                    }.forEach { char ->
-                        gatt.setCharacteristicNotification(char, true)
-                        val desc = char.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"))
-                        if (desc != null) {
-                            enqueueDesc(desc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE, "CCCD extra ${char.uuid.toString().substring(0, 8)}")
-                        }
-                    }
+            val service = gatt.getService(SERVICE_UUID)
+            if (service == null) {
+                LogStore.logEvent("Bike Service UUID not found on device. Tearing down link.")
+                handleGattLinkDrop(gatt, BluetoothGatt.GATT_FAILURE, wasError = true)
+                return
+            }
 
-                    // Enqueue Handshake execution once all descriptors have been successfully written!
-                    enqueueAction("StartHandshake") {
-                        LogStore.logEvent("Subscribed to all telemetry streams. Executing bike handshake...")
-                        gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
-                        onConnectionChanged(ConnectionStatus.CONNECTED)
-                        runHandshake(gatt)
+            val controlChar = service.getCharacteristic(CONTROL_UUID)
+            if (controlChar == null) {
+                LogStore.logEvent("Bike Control Characteristic not found on device. Tearing down link.")
+                handleGattLinkDrop(gatt, BluetoothGatt.GATT_FAILURE, wasError = true)
+                return
+            }
+
+            handshakeStarted = true
+            writeChar = controlChar
+            LogStore.logEvent("Bike Service located. Subscribing to telemetry notifications via queue...")
+
+            NOTIFY_UUIDS.forEach { uuid ->
+                val char = service.getCharacteristic(uuid)
+                if (char != null) {
+                    gatt.setCharacteristicNotification(char, true)
+                    val desc = char.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"))
+                    if (desc != null) {
+                        enqueueDesc(desc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE, "CCCD ${uuid.toString().substring(0, 8)}")
                     }
-                } else {
-                    LogStore.logEvent("Bike Service UUID not found on device.")
                 }
+            }
+
+            // Any additional notify characteristics
+            service.characteristics.filter {
+                it.uuid !in NOTIFY_UUIDS && (it.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0
+            }.forEach { char ->
+                gatt.setCharacteristicNotification(char, true)
+                val desc = char.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"))
+                if (desc != null) {
+                    enqueueDesc(desc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE, "CCCD extra ${char.uuid.toString().substring(0, 8)}")
+                }
+            }
+
+            // Enqueue Handshake execution once all descriptors have been successfully written!
+            enqueueAction("StartHandshake") {
+                if (gatt !== bluetoothGatt) return@enqueueAction
+                LogStore.logEvent("Subscribed to all telemetry streams. Executing bike handshake...")
+                applyConnectionPriorityIfNeeded(gatt)
+                onConnectionChanged(ConnectionStatus.CONNECTED)
+                runHandshake(gatt)
             }
         }
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
-            if (gatt != bluetoothGatt || waiting != WAIT_DESCRIPTOR) return
+            val token: Long
+            synchronized(queueLock) {
+                if (gatt !== bluetoothGatt || waiting != WAIT_DESCRIPTOR) return
+                token = currentOpToken
+            }
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 LogStore.logEvent("Descriptor write failed, status $status")
             }
-            opDone()
+            opDone(token)
         }
 
         override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
-            if (gatt != bluetoothGatt || waiting != WAIT_WRITE) return
+            val token: Long
+            synchronized(queueLock) {
+                if (gatt !== bluetoothGatt || waiting != WAIT_WRITE) return
+                token = currentOpToken
+            }
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 LogStore.logEvent("Characteristic write failed, status $status")
             }
-            opDone()
+            opDone(token)
         }
 
         @Deprecated("Deprecated in Java")
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+            if (gatt !== bluetoothGatt) return
             lastDataTimestamp = System.currentTimeMillis()
+            rssiProbePendingSince = 0L
             val data = characteristic.value
             if (data != null && data.isNotEmpty()) {
                 parseFrame(data)
@@ -339,103 +449,113 @@ class BikeGattManager(
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
         ) {
+            if (gatt !== bluetoothGatt) return
             lastDataTimestamp = System.currentTimeMillis()
+            rssiProbePendingSince = 0L
             if (value.isNotEmpty()) {
                 parseFrame(value)
             }
         }
 
         override fun onReadRemoteRssi(gatt: BluetoothGatt, rssi: Int, status: Int) {
+            if (gatt !== bluetoothGatt) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 lastDataTimestamp = System.currentTimeMillis()
+                rssiProbePendingSince = 0L
             }
         }
     }
 
     // ── Queue Management ──
 
-    @Synchronized
     private fun enqueueWrite(data: ByteArray, label: String, urgent: Boolean) {
-        if (urgent) {
-            val type = data[0].toInt() and 0xFF
-            // Deduplicate: a newer frame of the same type replaces one still waiting in urgent lane
-            val it = urgentQueue.iterator()
-            while (it.hasNext()) {
-                val existing = it.next().data
-                val existingType = existing[0].toInt() and 0xFF
-                if (existingType == type) {
-                    if (type == 0x12) {
-                        // Frame 0x12 category is at byte 9 (1=Call, 6=Mail): only replace matching category
-                        val existingCat = if (existing.size > 9) existing[9].toInt() and 0xFF else 0
-                        val newCat = if (data.size > 9) data[9].toInt() and 0xFF else 0
-                        if (existingCat == newCat) {
+        synchronized(queueLock) {
+            if (urgent) {
+                val type = data[0].toInt() and 0xFF
+                // Deduplicate: a newer frame of the same type replaces one still waiting in urgent lane
+                val it = urgentQueue.iterator()
+                while (it.hasNext()) {
+                    val existing = it.next().data
+                    val existingType = existing[0].toInt() and 0xFF
+                    if (existingType == type) {
+                        if (type == 0x12) {
+                            // Frame 0x12 category is at byte 9 (1=Call, 6=Mail): only replace matching category
+                            val existingCat = if (existing.size > 9) existing[9].toInt() and 0xFF else 0
+                            val newCat = if (data.size > 9) data[9].toInt() and 0xFF else 0
+                            if (existingCat == newCat) {
+                                it.remove()
+                            }
+                        } else {
                             it.remove()
                         }
-                    } else {
-                        it.remove()
                     }
                 }
+                urgentQueue.add(QueuedFrame(data, label))
+            } else {
+                normalQueue.add(GattOp.WriteFrame(QueuedFrame(data, label), urgent = false))
             }
-            urgentQueue.add(QueuedFrame(data, label))
-        } else {
-            normalQueue.add(GattOp.WriteFrame(QueuedFrame(data, label), urgent = false))
+            if (!busy) next()
         }
-        if (!busy) next()
     }
 
-    @Synchronized
     private fun enqueueDesc(desc: BluetoothGattDescriptor, value: ByteArray, label: String) {
-        normalQueue.add(GattOp.WriteDesc(desc, value, label))
-        if (!busy) next()
+        synchronized(queueLock) {
+            normalQueue.add(GattOp.WriteDesc(desc, value, label))
+            if (!busy) next()
+        }
     }
 
-    @Synchronized
     private fun enqueueAction(name: String, block: () -> Unit) {
-        normalQueue.add(GattOp.Action(name, block))
-        if (!busy) next()
+        synchronized(queueLock) {
+            normalQueue.add(GattOp.Action(name, block))
+            if (!busy) next()
+        }
     }
 
-    @Synchronized
     private fun next() {
-        val gatt = bluetoothGatt
-        if (gatt == null) {
+        synchronized(queueLock) {
+            val gatt = bluetoothGatt
+            if (gatt == null) {
+                busy = false
+                waiting = WAIT_NONE
+                return
+            }
+
+            // Serve urgent lane first (dash arrows, status, notifications)
+            val urgentFrame = urgentQueue.removeFirstOrNull()
+            if (urgentFrame != null) {
+                busy = true
+                executeWrite(urgentFrame, urgent = true)
+                return
+            }
+
+            val normalOp = normalQueue.removeFirstOrNull()
+            if (normalOp != null) {
+                busy = true
+                when (normalOp) {
+                    is GattOp.WriteFrame -> executeWrite(normalOp.frame, urgent = false)
+                    is GattOp.WriteDesc -> executeWriteDesc(normalOp)
+                    is GattOp.Action -> {
+                        val token = ++currentOpToken
+                        normalOp.block()
+                        opDone(token)
+                    }
+                }
+                return
+            }
+
             busy = false
             waiting = WAIT_NONE
-            return
         }
-
-        // Serve urgent lane first (dash arrows, status, notifications)
-        val urgentFrame = urgentQueue.removeFirstOrNull()
-        if (urgentFrame != null) {
-            busy = true
-            executeWrite(urgentFrame, urgent = true)
-            return
-        }
-
-        val normalOp = normalQueue.removeFirstOrNull()
-        if (normalOp != null) {
-            busy = true
-            when (normalOp) {
-                is GattOp.WriteFrame -> executeWrite(normalOp.frame, urgent = false)
-                is GattOp.WriteDesc -> executeWriteDesc(normalOp)
-                is GattOp.Action -> {
-                    normalOp.block()
-                    opDone()
-                }
-            }
-            return
-        }
-
-        busy = false
-        waiting = WAIT_NONE
     }
 
     private fun executeWrite(frame: QueuedFrame, urgent: Boolean) {
         val gatt = bluetoothGatt
         val control = writeChar ?: gatt?.getService(SERVICE_UUID)?.getCharacteristic(CONTROL_UUID)
+        val token = ++currentOpToken
         if (gatt == null || control == null) {
             LogStore.logEvent("Write dropped, not connected: ${frame.label}")
-            opDone()
+            opDone(token)
             return
         }
 
@@ -443,34 +563,42 @@ class BikeGattManager(
         opTimeoutJob?.cancel()
         opTimeoutJob = scope.launch {
             delay(OP_TIMEOUT_MS)
-            LogStore.logEvent("GATT write timed out (${frame.label}), continuing...")
-            opDone()
+            val shouldAdvance = synchronized(queueLock) {
+                currentOpToken == token && waiting == WAIT_WRITE
+            }
+            if (shouldAdvance) {
+                LogStore.logEvent("GATT write timed out (${frame.label}), continuing...")
+                opDone(token)
+            }
         }
 
-        val rc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            gatt.writeCharacteristic(control, frame.data, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
-        } else {
-            @Suppress("DEPRECATION")
-            control.value = frame.data
-            @Suppress("DEPRECATION")
-            if (gatt.writeCharacteristic(control)) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE
+        val rc = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                gatt.writeCharacteristic(control, frame.data, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+            } else {
+                @Suppress("DEPRECATION")
+                control.value = frame.data
+                @Suppress("DEPRECATION")
+                if (gatt.writeCharacteristic(control)) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE
+            }
+        } catch (e: Exception) {
+            LogStore.logEvent("TX ${frame.label} exception: ${e.message}")
+            BluetoothGatt.GATT_FAILURE
         }
 
         if (rc == WRITE_BUSY) {
             // Android still busy with an earlier write or motorcycle radio is servicing SCO call audio
             waiting = WAIT_NONE
             opTimeoutJob?.cancel()
+            opTimeoutJob = null
 
             val callOngoing = isPhoneCallOngoing()
-            if (callOngoing) {
+            if (callOngoing && frame.label.contains("NavKeepAlive")) {
                 // Radio is busy with phone call audio: drop NavKeepAlive to prevent backlog during call screen.
                 // Do NOT drop PhoneStatus so the motorcycle battery indicator remains permanently illuminated!
-                if (frame.label.contains("NavKeepAlive")) {
-                    LogStore.logEvent("GATT write busy during active call: dropping periodic ${frame.label}")
-                    busy = false
-                    opDone()
-                    return
-                }
+                LogStore.logEvent("GATT write busy during active call: dropping periodic ${frame.label}")
+                opDone(token)
+                return
             }
 
             if (urgent) {
@@ -480,19 +608,21 @@ class BikeGattManager(
             }
 
             // Retry backing off without ever killing the connection
-            if (++busyRetries < 25) {
+            if (++busyRetries < 20) {
                 scope.launch {
-                    val delayMs = if (callOngoing) 250L else 120L
+                    val delayMs = if (callOngoing) 220L else 100L
                     delay(delayMs)
-                    busy = false
-                    next()
+                    synchronized(queueLock) {
+                        if (currentOpToken == token && bluetoothGatt != null) {
+                            busy = false
+                            next()
+                        }
+                    }
                 }
             } else {
                 LogStore.logEvent("Bluetooth write busy limit reached for ${frame.label}: discarding frame to preserve connection")
                 busyRetries = 0
-                busy = false
-                waiting = WAIT_NONE
-                opDone()
+                opDone(token)
             }
             return
         }
@@ -500,50 +630,73 @@ class BikeGattManager(
         busyRetries = 0
         if (rc != BluetoothGatt.GATT_SUCCESS) {
             LogStore.logEvent("TX ${frame.label} failed with rc=$rc")
-            opDone()
+            opDone(token)
         } else {
+            if ((frame.data[0].toInt() and 0xFF) == 0x13) {
+                lastPhoneStatusSentMs = android.os.SystemClock.elapsedRealtime()
+            }
             LogStore.logFrame("TX", frame.data[0].toInt() and 0xFF, frame.data.joinToString("") { "%02X".format(it) })
         }
     }
 
     private fun executeWriteDesc(op: GattOp.WriteDesc) {
         val gatt = bluetoothGatt
+        val token = ++currentOpToken
         if (gatt == null) {
-            opDone()
+            opDone(token)
             return
         }
         waiting = WAIT_DESCRIPTOR
         opTimeoutJob?.cancel()
         opTimeoutJob = scope.launch {
             delay(OP_TIMEOUT_MS)
-            LogStore.logEvent("Descriptor write timed out (${op.label}), continuing...")
-            opDone()
+            val shouldAdvance = synchronized(queueLock) {
+                currentOpToken == token && waiting == WAIT_DESCRIPTOR
+            }
+            if (shouldAdvance) {
+                LogStore.logEvent("Descriptor write timed out (${op.label}), continuing...")
+                opDone(token)
+            }
         }
 
-        val rc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            gatt.writeDescriptor(op.desc, op.value)
-        } else {
-            @Suppress("DEPRECATION")
-            op.desc.value = op.value
-            @Suppress("DEPRECATION")
-            if (gatt.writeDescriptor(op.desc)) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE
+        val rc = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                gatt.writeDescriptor(op.desc, op.value)
+            } else {
+                @Suppress("DEPRECATION")
+                op.desc.value = op.value
+                @Suppress("DEPRECATION")
+                if (gatt.writeDescriptor(op.desc)) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE
+            }
+        } catch (e: Exception) {
+            LogStore.logEvent("Write descriptor exception (${op.label}): ${e.message}")
+            BluetoothGatt.GATT_FAILURE
         }
 
         if (rc != BluetoothGatt.GATT_SUCCESS) {
             LogStore.logEvent("Write descriptor failed (${op.label}): rc=$rc")
-            opDone()
+            opDone(token)
         }
     }
 
-    private fun opDone() {
-        opTimeoutJob?.cancel()
-        opTimeoutJob = null
-        waiting = WAIT_NONE
+    private fun opDone(expectedToken: Long) {
+        synchronized(queueLock) {
+            if (expectedToken != currentOpToken) return
+            currentOpToken++
+            opTimeoutJob?.cancel()
+            opTimeoutJob = null
+            waiting = WAIT_NONE
+        }
         scope.launch {
             delay(50) // 50 ms pacing delay between BLE GATT packets for meter MCU processing
-            synchronized(this@BikeGattManager) {
-                busy = false
-                next()
+            synchronized(queueLock) {
+                if (bluetoothGatt != null) {
+                    busy = false
+                    next()
+                } else {
+                    busy = false
+                    waiting = WAIT_NONE
+                }
             }
         }
     }
@@ -557,13 +710,23 @@ class BikeGattManager(
         heartbeatJob = null
         watchdogJob?.cancel()
         watchdogJob = null
-        opTimeoutJob?.cancel()
-        opTimeoutJob = null
-        urgentQueue.clear()
-        normalQueue.clear()
-        busy = false
-        waiting = WAIT_NONE
-        busyRetries = 0
+        synchronized(queueLock) {
+            currentOpToken++
+            opTimeoutJob?.cancel()
+            opTimeoutJob = null
+            urgentQueue.clear()
+            normalQueue.clear()
+            busy = false
+            waiting = WAIT_NONE
+            busyRetries = 0
+        }
+        isGattConnectedOrHandshaking = false
+        isDirectConnectInProgress = false
+        servicesDiscoveryStarted = false
+        handshakeStarted = false
+        lastConnectionPriorityApplied = -1
+        rssiProbePendingSince = 0L
+        isTftCallIndicatorShown = false
         writeChar = null
         clockSynced = false
         cachedInfoConfig = null
@@ -613,24 +776,51 @@ class BikeGattManager(
         // Immediately send phone status so cluster battery icon illuminates promptly on connect
         sendPhoneStatus()
 
-        // Immediate check: if there is an active navigation turn already waiting, send it right away
-        restoreCachedNavigation("0x14 InitialNav")
+        // Sync any already-ongoing phone call or active notifications onto TFT right away
+        startTelephonyMonitoring()
+        reconcileCallState()
+        com.kalaiselvan.ride.notifications.BikeNotificationListenerService.syncActiveNotificationsToBike()
+
+        // Immediate check: if there is an active navigation turn already waiting (and not in a call), send it right away;
+        // otherwise clear any residual arrow on the TFT cluster.
+        if (!isPhoneCallOngoing()) {
+            val hasOla = com.kalaiselvan.ride.navigation.OlaNavEngine.isNavigating.value
+            val hasExt = com.kalaiselvan.ride.notifications.BikeNotificationListenerService.hasActiveExternalNav()
+            if (hasOla || hasExt || activeNavState != null) {
+                restoreCachedNavigation("0x14 InitialNav")
+            } else {
+                sendNavigationClear()
+            }
+        }
 
         startHeartbeat()
         startWatchdog()
     }
 
     fun restoreCachedNavigation(tag: String = "0x14 NavRestore") {
-        if (com.kalaiselvan.ride.navigation.OlaNavEngine.isNavigating.value) {
-            com.kalaiselvan.ride.navigation.OlaNavEngine.forceRefreshTft()
-        } else {
-            val nav = activeNavState ?: com.kalaiselvan.ride.notifications.BikeNotificationListenerService.cachedNav?.let {
+        val olaSnap = com.kalaiselvan.ride.navigation.OlaNavEngine.getCurrentTftSnapshot()
+        if (olaSnap != null) {
+            val state = NavState(olaSnap.mode, olaSnap.icon, olaSnap.distanceMeters, olaSnap.unit)
+            activeNavState = state
+            val frame = buildNavigationPacket(state.mode, state.icon, state.distance, state.unit)
+            enqueueWrite(frame, tag, urgent = true)
+            return
+        }
+        val prefs = AppPreferences.getInstance(context).userPreferences.value
+        val externalActive = prefs.turnByTurnNav &&
+            prefs.navSource == com.kalaiselvan.ride.preferences.NavSource.DEFAULT_MAP &&
+            com.kalaiselvan.ride.notifications.BikeNotificationListenerService.hasActiveExternalNav()
+        val nav = if (externalActive) {
+            activeNavState ?: com.kalaiselvan.ride.notifications.BikeNotificationListenerService.cachedNav?.let {
                 NavState(it.mode, it.icon, it.distance, it.unit).also { s -> activeNavState = s }
             }
-            if (nav != null && nav.mode != 3) {
-                val frame = buildNavigationPacket(nav.mode, nav.icon, nav.distance, nav.unit)
-                enqueueWrite(frame, tag, urgent = true)
-            }
+        } else {
+            activeNavState = null
+            null
+        }
+        if (nav != null && nav.mode != 3) {
+            val frame = buildNavigationPacket(nav.mode, nav.icon, nav.distance, nav.unit)
+            enqueueWrite(frame, tag, urgent = true)
         }
     }
 
@@ -642,19 +832,19 @@ class BikeGattManager(
                 delay(1000)
                 tick++
 
+                reconcileCallState()
                 val callOngoing = isPhoneCallOngoing()
 
-                // Continuous 1-second navigation refresh (1 Hz) required by motorcycle TFT to keep maneuver arrow on screen
-                // Pause keep-alive while an incoming or ongoing phone call is actively using the Bluetooth radio
+                // Continuous 1-second navigation refresh (1 Hz) required by motorcycle TFT to keep maneuver arrow on screen.
+                // Pause keep-alive while an incoming or ongoing phone call is actively using the Bluetooth radio.
                 if (!callOngoing) {
                     restoreCachedNavigation("0x14 NavKeepAlive")
                 }
 
                 // Phone Status (battery % / charging) pulse to motorcycle TFT:
-                // Normal riding: pulse every 3 seconds.
-                // During active phone call: continue pulsing every 5 seconds so TFT battery icon NEVER disappears and ECU session never goes stale!
-                val statusPulseInterval = if (callOngoing) 5 else 3
-                if (tick % statusPulseInterval == 0) {
+                // Pulse every 3 seconds in both normal riding and active calls so the TFT battery icon NEVER disappears
+                // and the ECU session never goes stale.
+                if (tick % 3 == 0) {
                     sendPhoneStatus()
                 }
             }
@@ -666,23 +856,44 @@ class BikeGattManager(
         watchdogJob = scope.launch {
             while (isActive) {
                 delay(5000)
+                val gatt = bluetoothGatt ?: continue
                 val callOngoing = isPhoneCallOngoing()
-                val elapsed = System.currentTimeMillis() - lastDataTimestamp
+                val now = System.currentTimeMillis()
+                val elapsed = now - lastDataTimestamp
 
-                // If telemetry stream is idle:
-                // During calls, motorcycle stops sending RPM/speed telemetry because TFT is showing the phone call screen.
-                // However, after 30 seconds of silence during a call (or 60s normal), probe RSSI to confirm Bluetooth radio is still alive.
-                val timeoutThreshold = if (callOngoing) 30000L else 60000L
-                if (elapsed > timeoutThreshold) {
-                    val gatt = bluetoothGatt
-                    if (gatt != null) {
-                        try {
-                            LogStore.logEvent("Watchdog: Telemetry idle for ${elapsed / 1000}s (call=$callOngoing). Probing link vitality via RSSI...")
-                            lastDataTimestamp = System.currentTimeMillis()
-                            gatt.readRemoteRssi()
-                        } catch (e: Exception) {
-                            LogStore.logEvent("Watchdog RSSI probe error: ${e.message}")
+                // If an RSSI probe was sent and received neither telemetry nor RSSI callback within 10s,
+                // the BLE link is zombie/stalled: tear down and trigger a clean reconnect.
+                val pendingSince = rssiProbePendingSince
+                if (pendingSince > 0L && (now - pendingSince) > 10000L) {
+                    LogStore.logEvent("Watchdog: Link unresponsive for >10s after RSSI probe (call=$callOngoing). Recovering connection...")
+                    rssiProbePendingSince = 0L
+                    scope.launch(Dispatchers.Main) {
+                        if (gatt === bluetoothGatt) {
+                            handleGattLinkDrop(gatt, BluetoothGatt.GATT_FAILURE, wasError = true)
                         }
+                    }
+                    continue
+                }
+
+                // During calls, motorcycle stops sending RPM/speed telemetry because TFT shows the phone call screen.
+                // Probe RSSI after 20s of silence during a call (or 45s normal) to verify link vitality.
+                val timeoutThreshold = if (callOngoing) 20000L else 45000L
+                if (elapsed > timeoutThreshold && pendingSince == 0L) {
+                    try {
+                        LogStore.logEvent("Watchdog: Telemetry idle for ${elapsed / 1000}s (call=$callOngoing). Probing link vitality via RSSI...")
+                        rssiProbePendingSince = now
+                        val ok = gatt.readRemoteRssi()
+                        if (!ok) {
+                            LogStore.logEvent("Watchdog: readRemoteRssi() returned false; recovering zombie link...")
+                            rssiProbePendingSince = 0L
+                            scope.launch(Dispatchers.Main) {
+                                if (gatt === bluetoothGatt) {
+                                    handleGattLinkDrop(gatt, BluetoothGatt.GATT_FAILURE, wasError = true)
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        LogStore.logEvent("Watchdog RSSI probe error: ${e.message}")
                     }
                 }
             }
@@ -758,7 +969,10 @@ class BikeGattManager(
 
         // ── Frame 0x13: Phone Status / Meter Indication Echo ──
         if (frameId == 0x13 && data.size >= 5) {
-            sendPhoneStatus() // Reply to keep TFT alive for notifications
+            val nowElapsed = android.os.SystemClock.elapsedRealtime()
+            if (BleConnectionPolicy.shouldReplyToPhoneStatusEcho(nowElapsed, lastPhoneStatusSentMs)) {
+                sendPhoneStatus() // Rate-limited reply to keep TFT alive without echo storm
+            }
         }
 
         // ── Frame 0x1B: General Settings / Meter Clock Response (Bidirectional Clock Sync & Shift Lamp) ──
@@ -1517,17 +1731,97 @@ class BikeGattManager(
      * @param type 1 for Call, 6 for SMS / Mail
      * @param status 0 for Added/Active, 2 for Removed/Clear
      */
+    @Volatile
     var isCallActive: Boolean = false
         private set
 
-    fun isPhoneCallOngoing(): Boolean {
-        if (isCallActive) return true
+    @Volatile
+    var isTftCallIndicatorShown: Boolean = false
+        private set
+
+    @Volatile
+    private var notifCallActive: Boolean = false
+    @Volatile
+    private var telephonyCallActive: Boolean = false
+    private var telephonyCallbackRef: Any? = null
+    private var telephonyRegistered: Boolean = false
+
+    private fun startTelephonyMonitoring() {
+        if (telephonyRegistered) return
+        val hasPhonePermission = androidx.core.content.ContextCompat.checkSelfPermission(
+            context,
+            android.Manifest.permission.READ_PHONE_STATE
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!hasPhonePermission) return
+
+        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager ?: return
+        try {
+            @Suppress("DEPRECATION")
+            telephonyCallActive = (tm.callState != android.telephony.TelephonyManager.CALL_STATE_IDLE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val cb = object : android.telephony.TelephonyCallback(), android.telephony.TelephonyCallback.CallStateListener {
+                    override fun onCallStateChanged(state: Int) {
+                        onTelephonyCallStateChanged(state)
+                    }
+                }
+                tm.registerTelephonyCallback(context.mainExecutor, cb)
+                telephonyCallbackRef = cb
+                telephonyRegistered = true
+            } else {
+                scope.launch(Dispatchers.Main) {
+                    if (telephonyRegistered) return@launch
+                    @Suppress("DEPRECATION")
+                    val listener = object : android.telephony.PhoneStateListener() {
+                        @Deprecated("Deprecated in Java")
+                        override fun onCallStateChanged(state: Int, phoneNumber: String?) {
+                            onTelephonyCallStateChanged(state)
+                        }
+                    }
+                    @Suppress("DEPRECATION")
+                    tm.listen(listener, android.telephony.PhoneStateListener.LISTEN_CALL_STATE)
+                    telephonyCallbackRef = listener
+                    telephonyRegistered = true
+                }
+            }
+        } catch (_: SecurityException) {
+        } catch (_: Exception) {}
+    }
+
+    private fun stopTelephonyMonitoring() {
+        if (!telephonyRegistered) return
+        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager
+        val ref = telephonyCallbackRef
+        telephonyRegistered = false
+        telephonyCallbackRef = null
+        telephonyCallActive = false
+        if (tm != null && ref != null) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && ref is android.telephony.TelephonyCallback) {
+                    tm.unregisterTelephonyCallback(ref)
+                } else if (ref is android.telephony.PhoneStateListener) {
+                    @Suppress("DEPRECATION")
+                    tm.listen(ref, android.telephony.PhoneStateListener.LISTEN_NONE)
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun onTelephonyCallStateChanged(state: Int) {
+        val active = (state != android.telephony.TelephonyManager.CALL_STATE_IDLE)
+        telephonyCallActive = active
+        LogStore.logEvent("Telephony call state changed: state=$state (active=$active)")
+        reconcileCallState()
+    }
+
+    fun isSystemCallOngoing(): Boolean {
+        if (telephonyCallActive) return true
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
         if (am != null) {
             val mode = am.mode
             if (mode == android.media.AudioManager.MODE_IN_CALL ||
                 mode == android.media.AudioManager.MODE_IN_COMMUNICATION ||
-                mode == android.media.AudioManager.MODE_RINGTONE) {
+                mode == android.media.AudioManager.MODE_RINGTONE
+            ) {
                 return true
             }
         }
@@ -1535,7 +1829,6 @@ class BikeGattManager(
             context,
             android.Manifest.permission.READ_PHONE_STATE
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-
         if (hasPhonePermission) {
             try {
                 val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager
@@ -1548,14 +1841,64 @@ class BikeGattManager(
         return false
     }
 
+    fun isPhoneCallOngoing(): Boolean {
+        return isCallActive ||
+            notifCallActive ||
+            com.kalaiselvan.ride.notifications.BikeNotificationListenerService.hasActiveCallNotification() ||
+            isSystemCallOngoing()
+    }
+
+    private fun reconcileCallState() {
+        val hasNotif = notifCallActive ||
+            com.kalaiselvan.ride.notifications.BikeNotificationListenerService.hasActiveCallNotification()
+        val ongoingNow = hasNotif || isSystemCallOngoing()
+        isCallActive = ongoingNow
+
+        val gatt = bluetoothGatt
+        if (gatt != null && writeChar != null) {
+            applyConnectionPriorityIfNeeded(gatt)
+            val callNotificationsEnabled = AppPreferences.getInstance(context).userPreferences.value.callNotifications
+            when (BleConnectionPolicy.computeCallTransition(isTftCallIndicatorShown, ongoingNow, callNotificationsEnabled)) {
+                CallTransitionAction.SHOW_CALL -> {
+                    LogStore.logEvent("Call state reconciliation: active call detected -> showing TFT Call icon (0x12)")
+                    sendNotification(1, 0)
+                }
+                CallTransitionAction.CLEAR_CALL -> {
+                    LogStore.logEvent("Call state reconciliation: call ended -> clearing TFT Call icon (0x12) & restoring nav")
+                    notifCallActive = false
+                    sendNotification(1, 2)
+                }
+                CallTransitionAction.NONE -> {}
+            }
+        }
+    }
+
     fun sendNotification(type: Int, status: Int) {
         if (type == 1) { // 1 = Call
-            isCallActive = (status == 0) // 0 = added/active, 2 = removed/clear
-            if (status == 2) {
-                // Call ended: restore navigation to TFT immediately
+            if (status == 0) {
+                notifCallActive = true
+                isCallActive = true
+                applyConnectionPriorityIfNeeded(bluetoothGatt)
+                if (isTftCallIndicatorShown) {
+                    // Already illuminated on TFT for this call; avoid spamming 0x12 on Dialer chronometer updates
+                    return
+                }
+                isTftCallIndicatorShown = true
+            } else {
+                notifCallActive = false
+                if (isSystemCallOngoing()) {
+                    // Notification removed while call is still active (e.g. Ringing -> Answered notification swap)
+                    isCallActive = true
+                    return
+                }
+                isCallActive = false
+                isTftCallIndicatorShown = false
+                applyConnectionPriorityIfNeeded(bluetoothGatt)
                 scope.launch {
                     delay(300) // Brief delay to let cluster finish clearing call popup
-                    restoreCachedNavigation("0x14 CallEndedNavRestore")
+                    if (!isPhoneCallOngoing()) {
+                        restoreCachedNavigation("0x14 CallEndedNavRestore")
+                    }
                 }
             }
         }
@@ -1597,11 +1940,16 @@ class BikeGattManager(
     fun sendNavigationData(mode: Int, icon: Int, distance: Int, unit: Int = 1, instruction: String = "") {
         if (mode == 3) {
             activeNavState = null
+            if (!com.kalaiselvan.ride.navigation.OlaNavEngine.isNavigating.value) {
+                com.kalaiselvan.ride.notifications.BikeNotificationListenerService.clearExternalNavCache(context)
+            }
             // Remove any pending 0x14 navigation frames so clear is immediate
-            val itUrgent = urgentQueue.iterator()
-            while (itUrgent.hasNext()) {
-                if ((itUrgent.next().data[0].toInt() and 0xFF) == 0x14) {
-                    itUrgent.remove()
+            synchronized(queueLock) {
+                val itUrgent = urgentQueue.iterator()
+                while (itUrgent.hasNext()) {
+                    if ((itUrgent.next().data[0].toInt() and 0xFF) == 0x14) {
+                        itUrgent.remove()
+                    }
                 }
             }
             val clearFrame = buildNavigationPacket(3, 0xFF, 0, 0x0F)
@@ -1654,13 +2002,22 @@ class BikeGattManager(
             return
         }
 
-        // 1. Guard: If already connected to this device, ignore redundant connect to avoid tearing down active link
-        if (isConnected && lastMac == macAddress) {
-            LogStore.logEvent("Already connected to $macAddress. Skipping redundant connect.")
+        manualDisconnect = false
+        startTelephonyMonitoring()
+
+        // 1. Guard: If already connected or mid-handshake to this device, never tear down the active link
+        if ((isConnected || isGattConnectedOrHandshaking) && lastMac == macAddress) {
+            LogStore.logEvent("Already connected/handshaking with $macAddress. Skipping redundant connect.")
             return
         }
 
-        // 2. Guard: If connection is actively establishing to this device, don't interrupt it unless forced direct
+        // 2. Guard: If a direct connect is already in flight for this MAC, don't thrash it
+        if (isDirect && isDirectConnectInProgress && bluetoothGatt != null && lastMac == macAddress) {
+            LogStore.logEvent("Direct connect to $macAddress already in progress. Skipping redundant connect.")
+            return
+        }
+
+        // 3. Guard: If connection is already establishing to this device, don't interrupt it unless forced direct
         if (bluetoothGatt != null && lastMac == macAddress && !isDirect) {
             LogStore.logEvent("Connection to $macAddress already in progress. Skipping redundant connect.")
             return
@@ -1669,42 +2026,91 @@ class BikeGattManager(
         if (lastMac != macAddress) {
             retryCount = 0
             lastMac = macAddress
+            consecutiveFailedConnects = 0
         }
         val device = adapter?.getRemoteDevice(macAddress)
         if (device == null) {
             LogStore.logEvent("Device not found for MAC: $macAddress")
+            isActivelyReconnecting = false
             onConnectionChanged(ConnectionStatus.FAILED)
             return
         }
+
+        reconnectJob?.cancel()
+        reconnectJob = null
         directConnectTimeoutJob?.cancel()
         directConnectTimeoutJob = null
         mtuFallbackJob?.cancel()
         mtuFallbackJob = null
-        try {
-            bluetoothGatt?.disconnect()
-            bluetoothGatt?.close()
-        } catch (_: Exception) {}
+        val oldGatt = bluetoothGatt
         bluetoothGatt = null
+        if (oldGatt != null) {
+            cleanUpConnection()
+            closeGattSafely(oldGatt, callDisconnect = true)
+        }
 
         val effectiveAutoConnect = if (isDirect) false else isAutoConnect
+        isDirectConnectInProgress = !effectiveAutoConnect
         LogStore.logEvent("Connecting GATT to $macAddress (autoConnect=$effectiveAutoConnect, isDirect=$isDirect)...")
         onConnectionChanged(ConnectionStatus.CONNECTING)
-        bluetoothGatt = device.connectGatt(context, effectiveAutoConnect, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        val newGatt = try {
+            device.connectGatt(context, effectiveAutoConnect, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        } catch (e: Exception) {
+            LogStore.logEvent("connectGatt exception: ${e.message}")
+            null
+        }
+        bluetoothGatt = newGatt
+        if (newGatt == null) {
+            isDirectConnectInProgress = false
+            isActivelyReconnecting = false
+            onConnectionChanged(ConnectionStatus.FAILED)
+            return
+        }
 
-        // If direct connect was requested, enforce a 12-second timeout window
-        if (!effectiveAutoConnect || isDirect) {
+        // If direct connect was requested, enforce a 10-second timeout window
+        if (!effectiveAutoConnect) {
             directConnectTimeoutJob = scope.launch {
-                delay(12000)
-                if (bluetoothGatt != null && !isConnected) {
-                    LogStore.logEvent("Direct connect timed out after 12s (bike may be OFF). Falling back to background standby autoConnect...")
-                    try {
-                        bluetoothGatt?.disconnect()
-                        bluetoothGatt?.close()
-                    } catch (_: Exception) {}
-                    bluetoothGatt = null
-                    onConnectionChanged(ConnectionStatus.DISCONNECTED)
-                    connect(macAddress, isAutoConnect = true, isDirect = false)
-                    BackgroundBleScanner.arm(context)
+                delay(DIRECT_CONNECT_TIMEOUT_MS)
+                withContext(Dispatchers.Main) {
+                    if (bluetoothGatt === newGatt && !isConnected && !isGattConnectedOrHandshaking) {
+                        LogStore.logEvent("Direct connect timed out after ${DIRECT_CONNECT_TIMEOUT_MS / 1000}s.")
+                        isDirectConnectInProgress = false
+                        bluetoothGatt = null
+                        closeGattSafely(newGatt, callDisconnect = true)
+
+                        val callOngoing = isPhoneCallOngoing()
+                        if (!manualDisconnect && isActivelyReconnecting) {
+                            consecutiveFailedConnects++
+                            if (BleConnectionPolicy.shouldContinueActiveReconnect(
+                                    attempt = consecutiveFailedConnects,
+                                    manualDisconnect = manualDisconnect,
+                                    callOngoing = callOngoing
+                                )
+                            ) {
+                                val delayMs = BleConnectionPolicy.computeReconnectDelayMs(
+                                    attempt = consecutiveFailedConnects,
+                                    rapidBounces = consecutiveRapidDisconnects,
+                                    lastStatus = 0,
+                                    callOngoing = callOngoing
+                                )
+                                LogStore.logEvent("Reconnect attempt $consecutiveFailedConnects scheduled in ${delayMs}ms...")
+                                onConnectionChanged(ConnectionStatus.DISCONNECTED)
+                                reconnectJob?.cancel()
+                                reconnectJob = scope.launch {
+                                    delay(delayMs)
+                                    if (!manualDisconnect) {
+                                        connect(macAddress, isAutoConnect = false, isDirect = true)
+                                    }
+                                }
+                                return@withContext
+                            }
+                        }
+
+                        isActivelyReconnecting = false
+                        onConnectionChanged(ConnectionStatus.DISCONNECTED)
+                        BackgroundBleScanner.arm(context)
+                        onReconnectStandbyEntered?.invoke()
+                    }
                 }
             }
         }
@@ -1712,14 +2118,17 @@ class BikeGattManager(
 
     fun onBluetoothDisabled() {
         LogStore.logEvent("BikeGattManager: Bluetooth disabled. Tearing down GATT link.")
-        directConnectTimeoutJob?.cancel()
-        directConnectTimeoutJob = null
+        manualDisconnect = true
+        isActivelyReconnecting = false
+        reconnectJob?.cancel()
+        reconnectJob = null
+        stopTelephonyMonitoring()
         cleanUpConnection()
-        try {
-            bluetoothGatt?.disconnect()
-            bluetoothGatt?.close()
-        } catch (_: Exception) {}
+        val gatt = bluetoothGatt
         bluetoothGatt = null
+        closeGattSafely(gatt, callDisconnect = true)
+        isCallActive = false
+        notifCallActive = false
         onConnectionChanged(ConnectionStatus.DISCONNECTED)
     }
 
@@ -1735,22 +2144,22 @@ class BikeGattManager(
     }
 
     fun disconnect() {
-        directConnectTimeoutJob?.cancel()
-        directConnectTimeoutJob = null
-        mtuFallbackJob?.cancel()
-        mtuFallbackJob = null
+        manualDisconnect = true
+        isActivelyReconnecting = false
+        reconnectJob?.cancel()
+        reconnectJob = null
+        stopTelephonyMonitoring()
         lastMac = null
         retryCount = 0
-        heartbeatJob?.cancel()
-        heartbeatJob = null
-        watchdogJob?.cancel()
-        watchdogJob = null
+        consecutiveFailedConnects = 0
+        consecutiveRapidDisconnects = 0
         activeNavState = null
-        try {
-            bluetoothGatt?.disconnect()
-            bluetoothGatt?.close()
-        } catch (_: Exception) {}
+        isCallActive = false
+        notifCallActive = false
+        cleanUpConnection()
+        val gatt = bluetoothGatt
         bluetoothGatt = null
+        closeGattSafely(gatt, callDisconnect = true)
         onConnectionChanged(ConnectionStatus.DISCONNECTED)
         LogStore.logEvent("Disconnected cleanly.")
     }

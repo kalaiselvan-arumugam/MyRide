@@ -20,7 +20,10 @@ import com.kalaiselvan.ride.logs.LogStore
 class BikeForegroundService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var lastWakeLockAcquireMs: Long = 0L
     private var batteryReceiver: BroadcastReceiver? = null
+    private var lastBatteryLevelSent: Int = -1
+    private var lastBatteryChargingSent: Boolean? = null
 
     companion object {
         private const val CHANNEL_ID = "myride_ble_channel"
@@ -53,7 +56,8 @@ class BikeForegroundService : Service() {
 
         fun promoteLocationTypeIfEligible(context: Context) {
             val svc = instance ?: return
-            if (isRunning && !hasLocationType) {
+            val engine = com.kalaiselvan.ride.telemetry.TelemetryEngine.getInstance(context)
+            if (isRunning && !hasLocationType && engine.isUiForeground) {
                 svc.promoteToFullForegroundTypes()
             }
         }
@@ -72,7 +76,7 @@ class BikeForegroundService : Service() {
                 return
             }
             val engine = com.kalaiselvan.ride.telemetry.TelemetryEngine.getInstance(context)
-            val isConnectingAllowed = allowConnecting && engine.state.value.isBtConnecting
+            val isConnectingAllowed = allowConnecting && (engine.state.value.isBtConnecting || engine.isActivelyReconnecting())
             if (!engine.state.value.isBtConnected && !engine.state.value.isNavActive && !isConnectingAllowed) {
                 // Do not start foreground service / show notification while completely idle/disconnected
                 return
@@ -83,8 +87,10 @@ class BikeForegroundService : Service() {
                 return
             }
             val statusText = when {
+                engine.state.value.isNavActive && engine.isActivelyReconnecting() -> "Navigating (Reconnecting...)"
                 engine.state.value.isNavActive -> "Navigating..."
                 engine.state.value.isBtConnected -> "Connected to Bike"
+                engine.isActivelyReconnecting() -> "Reconnecting to Bike..."
                 else -> "Connecting to Bike..."
             }
             val intent = Intent(context, BikeForegroundService::class.java).apply {
@@ -149,10 +155,10 @@ class BikeForegroundService : Service() {
 
         // 2. Start engine and initiate autoConnect standby connection if not already active
         engine.start()
-        if (!engine.state.value.isBtConnected && !engine.state.value.isBtConnecting) {
+        if (!engine.state.value.isBtConnected && !engine.isGattBusyConnecting() && !engine.isActivelyReconnecting()) {
             engine.connect(isAutoConnect = true)
         }
-        if (!engine.isUiForeground) {
+        if (!engine.isUiForeground && BikeGattManager.instance?.isPhoneCallOngoing() != true) {
             BackgroundBleScanner.launchApp(this)
         }
 
@@ -257,18 +263,22 @@ class BikeForegroundService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                val isConnected = (statusText.contains("Connected", ignoreCase = true) &&
+                if (!hasLocationType && engine.isUiForeground) {
+                    promoteToFullForegroundTypes()
+                }
+                val isConnectedOrActive = (statusText.contains("Connected", ignoreCase = true) &&
                         !statusText.contains("Disconnected", ignoreCase = true) &&
                         !statusText.contains("Connecting", ignoreCase = true)) ||
                         statusText.contains("Live", ignoreCase = true) ||
                         statusText.contains("Ready", ignoreCase = true) ||
-                        engine.state.value.isNavActive
-                if (isConnected) {
+                        engine.state.value.isNavActive ||
+                        engine.isActivelyReconnecting()
+                if (isConnectedOrActive) {
                     acquireWakeLock()
                 } else {
                     releaseWakeLock()
                 }
-                if (!engine.state.value.isBtConnected && !engine.state.value.isBtConnecting) {
+                if (!engine.state.value.isBtConnected && !engine.isGattBusyConnecting() && !engine.isActivelyReconnecting()) {
                     engine.connect(isAutoConnect = true)
                 }
                 return START_STICKY
@@ -349,9 +359,14 @@ class BikeForegroundService : Service() {
                     setReferenceCounted(false)
                 }
             }
-            if (wakeLock?.isHeld != true) {
-                wakeLock?.acquire(30 * 60 * 1000L) // 30-minute safety timeout
-                LogStore.logEvent("WakeLock acquired for active ride/navigation (30m timeout)")
+            val nowElapsed = android.os.SystemClock.elapsedRealtime()
+            val wasHeld = wakeLock?.isHeld == true
+            if (!wasHeld || (nowElapsed - lastWakeLockAcquireMs) >= 60_000L) {
+                wakeLock?.acquire(30 * 60 * 1000L) // Refresh 30-minute safety timeout continuously during long rides
+                lastWakeLockAcquireMs = nowElapsed
+                if (!wasHeld) {
+                    LogStore.logEvent("WakeLock acquired for active ride/navigation (30m timeout)")
+                }
             }
         } catch (e: Exception) {
             LogStore.logEvent("WakeLock acquire failed: ${e.message}")
@@ -360,6 +375,7 @@ class BikeForegroundService : Service() {
 
     private fun releaseWakeLock() {
         try {
+            lastWakeLockAcquireMs = 0L
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
                 LogStore.logEvent("WakeLock released: entering ultra-low-power standby")
@@ -371,7 +387,15 @@ class BikeForegroundService : Service() {
         batteryReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (intent?.action == Intent.ACTION_BATTERY_CHANGED) {
-                    BikeGattManager.instance?.sendPhoneStatus()
+                    val level = intent.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
+                    val scale = intent.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+                    val pct = if (level >= 0) (level * 100 / scale) else -1
+                    val charging = intent.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1) == android.os.BatteryManager.BATTERY_STATUS_CHARGING
+                    if (pct != lastBatteryLevelSent || charging != lastBatteryChargingSent) {
+                        lastBatteryLevelSent = pct
+                        lastBatteryChargingSent = charging
+                        BikeGattManager.instance?.sendPhoneStatus()
+                    }
                 }
             }
         }
@@ -380,14 +404,16 @@ class BikeForegroundService : Service() {
 
     fun handleNotificationUpdateDirect(statusText: String) {
         val engine = com.kalaiselvan.ride.telemetry.TelemetryEngine.getInstance(this)
-        val isConnected = (statusText.contains("Connected", ignoreCase = true) &&
+        val isConnectedOrActive = (statusText.contains("Connected", ignoreCase = true) &&
                 !statusText.contains("Disconnected", ignoreCase = true) &&
                 !statusText.contains("Connecting", ignoreCase = true)) ||
                 statusText.contains("Live", ignoreCase = true) ||
                 statusText.contains("Ready", ignoreCase = true) ||
-                engine.state.value.isNavActive
+                engine.state.value.isNavActive ||
+                engine.isActivelyReconnecting() ||
+                statusText.contains("Reconnecting", ignoreCase = true)
 
-        if (isConnected) {
+        if (isConnectedOrActive) {
             acquireWakeLock()
         } else {
             releaseWakeLock()

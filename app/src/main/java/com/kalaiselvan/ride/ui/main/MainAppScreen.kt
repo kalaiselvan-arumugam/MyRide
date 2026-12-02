@@ -239,8 +239,8 @@ fun MainAppScreen(
             if (bm?.adapter?.isEnabled != true) {
                 promptEnableBluetooth()
             } else {
-                if (!telemetryState.isBtConnected && !telemetryState.isBtConnecting) {
-                    telemetryEngine.connect(isAutoConnect = true)
+                if (!telemetryState.isBtConnected && !telemetryEngine.isGattBusyConnecting()) {
+                    telemetryEngine.connect(isAutoConnect = false, isDirect = true)
                 }
             }
         }
@@ -444,7 +444,7 @@ fun MainAppScreen(
                                             if (!isEnabled) {
                                                 promptEnableBluetooth()
                                             } else {
-                                                telemetryEngine.connect()
+                                                telemetryEngine.connect(isDirect = true)
                                             }
                                         }
                                     }
