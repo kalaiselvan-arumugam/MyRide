@@ -175,6 +175,10 @@ open class BikeNotificationListenerService : NotificationListenerService() {
 
         fun hasActiveCallNotification(): Boolean = activeKeys[TYPE_CALL]?.isNotEmpty() == true
 
+        fun clearCallKeys() {
+            activeKeys[TYPE_CALL]?.clear()
+        }
+
         fun hasActiveExternalNav(): Boolean = activeNavNotifId != -1 && cachedNav != null
 
         fun clearExternalNavCache(context: Context) {

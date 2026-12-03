@@ -1807,8 +1807,14 @@ class BikeGattManager(
     }
 
     private fun onTelephonyCallStateChanged(state: Int) {
+        val wasActive = telephonyCallActive
         val active = (state != android.telephony.TelephonyManager.CALL_STATE_IDLE)
         telephonyCallActive = active
+        if (wasActive && !active) {
+            // Cellular call ended: clear any lingering dialer notification keys so TFT clears immediately
+            notifCallActive = false
+            com.kalaiselvan.ride.notifications.BikeNotificationListenerService.clearCallKeys()
+        }
         LogStore.logEvent("Telephony call state changed: state=$state (active=$active)")
         reconcileCallState()
     }
@@ -1849,8 +1855,7 @@ class BikeGattManager(
     }
 
     private fun reconcileCallState() {
-        val hasNotif = notifCallActive ||
-            com.kalaiselvan.ride.notifications.BikeNotificationListenerService.hasActiveCallNotification()
+        val hasNotif = com.kalaiselvan.ride.notifications.BikeNotificationListenerService.hasActiveCallNotification()
         val ongoingNow = hasNotif || isSystemCallOngoing()
         isCallActive = ongoingNow
 
