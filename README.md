@@ -31,6 +31,11 @@ Connecting directly over Bluetooth Low Energy (BLE), MyRide communicates with on
 * **Parked Bike Locator**: Automatically records GPS coordinates when your motorcycle disconnects and provides one-tap walking directions back to your bike.
 * **Personal Riding Milestones**: Track maximum lean angles, 0-100 km/h sprint times, peak G-forces, and longest ride records.
 
+### Connectivity & Local-First Design
+MyRide is **local-first** (no proprietary MyRide cloud backend or user account):
+* **Works Offline On-Device**: BLE motorcycle telemetry, dashboard gauges, audio alerts, ride logging/GPX export, maintenance records, and crash detection/SMS all run locally on your phone. Once a route is loaded, active GPS turn-by-turn countdowns and TFT streaming also run locally.
+* **Requires Internet**: **Ola Maps** (place search, route calculation, rerouting, and map tiles), **OpenStreetMap** (Ride History / fallback map tiles), optional **Google Drive** backups, and update checks.
+
 ---
 
 ## Table of Contents
@@ -47,6 +52,7 @@ Connecting directly over Bluetooth Low Energy (BLE), MyRide communicates with on
 3. [The Cockpit: Dashboard (DASH)](#3-the-cockpit-dashboard-dash)
    - [Tachometer & Gear Indicator](#tachometer--gear-indicator)
    - [Cornering Dynamics & IMU Lean Angle](#cornering-dynamics--imu-lean-angle)
+   - [Cockpit Audio Alerts (Zero-Asset Helmet Sound Cues)](#cockpit-audio-alerts-zero-asset-helmet-sound-cues)
    - [Engine Health & Trip Statistics](#engine-health--trip-statistics)
 4. [Turn-by-Turn Navigation](#4-turn-by-turn-navigation)
    - [Option A: Built-in Interactive Map (Ola Maps)](#option-a-built-in-interactive-map-ola-maps)
@@ -178,7 +184,7 @@ You do not need to launch the app manually every time you ride:
 ### OS Battery Optimization & Permissions
 To prevent aggressive Android battery savers from killing the telemetry service in your pocket:
 * **Nearby Devices / Bluetooth**: Set to *Allow*.
-* **Location**: Set to *Allow all the time* (needed for GPS navigation and parking location).
+* **Location**: Set to *Allow while using the app* (needed for foreground GPS navigation and parking location).
 * **Battery Optimization**: Tap **Ignore Battery Optimization** in Settings and select *Unrestricted*.
 * **Notification Access (Optional)**: Needed only if you wish to mirror incoming caller IDs and external Google Maps notifications to your motorcycle cluster.
   * *Xiaomi HyperOS / MIUI riders*: In phone **App Info**, enable **Autostart**, set Battery Saver to *No Restrictions*, and enable **Display pop-up windows while running in background**. If Notification Access is blocked, open phone App Info -> 3 dots (top right) -> tap *Allow restricted settings*.
@@ -217,6 +223,26 @@ The **DASH** screen is a dedicated zero-scroll vehicle dynamics cockpit engineer
 * **Throttle Position (TPS)**: Bar indicator showing exact throttle valve opening from 0% (closed) to 100% (wide open).
 * **Linear G-Force**: Measures longitudinal acceleration force (`+G`) under throttle and braking deceleration (`-G`).
 
+### Cockpit Audio Alerts (Zero-Asset Helmet Sound Cues)
+MyRide features an ultra-low-latency, zero-asset audio synthesizer engine (`AudioAlertManager`) designed for helmet Bluetooth intercoms (Sena, Cardo, FreedConn) and TWS earbuds. Instead of playing heavy MP3/WAV audio files that introduce playback lag and APK bloat, MyRide synthesizes mathematical 16-bit PCM sine waves directly in code via Android `AudioTrack`:
+
+* **Rev Limit / Shift Lamp Alert**:
+  * **When it plays**: Triggers instantly when engine RPM crosses the shift lamp threshold (or redline, e.g., 11,000 RPM).
+  * **Tone characteristics**: 3 sharp, ultra-distinct high-frequency beeps at **2,200 Hz** (60ms ON, 35ms OFF).
+  * **Hysteresis & Cooldown**: Protected by a 3.5-second anti-repetition cooldown to prevent alert fatigue during sustained high-RPM riding.
+* **Graduated Speed Threshold Pulses**:
+  * **When they play**: Audible speed cues trigger when accelerating past critical highway milestones (or equivalent MPH):
+    * **80 km/h (50 mph)**: **2-pulse chime** at **880 Hz** (100ms ON, 80ms OFF). Resets when vehicle speed drops below 72 km/h.
+    * **150 km/h (93 mph)**: **3-pulse alert** at **1,175 Hz** (90ms ON, 70ms OFF). Resets when vehicle speed drops below 140 km/h.
+    * **200 km/h (124 mph)**: **4-pulse rapid warning** at **1,480 Hz** (80ms ON, 60ms OFF). Resets when vehicle speed drops below 188 km/h.
+  * **Clean Hysteresis**: Tones only sound once when ascending through each speed band and will not re-trigger until the rider dips below the reset threshold and accelerates back up.
+* **Directional Lean Angle Apex Audio**:
+  * **When it plays**: Triggers when cornering lean angle reaches your custom target threshold (configurable between 30° and 55°; default 42°).
+  * **Tone characteristics**: A gentle acoustic blip at **680 Hz** (85ms duration) with 6ms smooth envelope fade to eliminate speaker pop clicks.
+  * **Binaural 3D Spatial Audio**: Plays strictly in the **Left ear** for left-hand corners and **Right ear** for right-hand corners.
+  * **Cornering Hysteresis**: Features an 8° release hysteresis (must straighten the bike by >= 8° from the threshold before re-arming for the next apex) and a 2.0-second safety cooldown.
+* **Audio Focus & Safety**: Uses `USAGE_ASSISTANCE_NAVIGATION_GUIDANCE` and `CONTENT_TYPE_SONIFICATION` so alerts cleanly duck background music without interrupting helmet intercom conversations. Can be individually configured or toggled entirely in **SETTINGS -> COCKPIT AUDIO ALERTS**.
+
 ### Engine Health & Trip Statistics
 * **Coolant Temperature**: Live engine water temperature with thermal threshold alerts.
 * **Charging Voltage**: Real-time motorcycle battery and stator charging output (e.g. 14.2V running, 12.4V at rest).
@@ -248,8 +274,13 @@ MyRide delivers turn directions directly to your motorcycle's TFT instrument clu
 ```
 
 ### Option A: Built-in Interactive Map (Ola Maps)
-1. In **SETTINGS**, enter your Ola Maps API Key and select **Ola Maps (In-App Routing)**.
-2. The **MAP** tab appears on the bottom navigation bar:
+1. **Get a Free-Tier Ola Maps API Key**:
+   * Visit the **[Ola Maps Developer Platform](https://maps.olakrutrim.com/)** (or **[Krutrim Cloud](https://cloud.krutrim.com/)**), and sign in or create a free developer account.
+   * In the Krutrim Cloud sidebar, open **Ola Maps → Maps Credentials** and click **New Credentials**.
+   * Enter a project name and description (newly created credentials are automatically linked to the free tier).
+   * Open the created credential and copy your **API Key** (if domain/referrer whitelisting is enabled, allow `https://api.olamaps.io/` or leave unrestricted for personal mobile use).
+2. In MyRide **SETTINGS**, paste your Ola Maps API Key, tap Save, and select **Ola Maps (In-App Routing)** as the Navigation Source.
+3. The **MAP** tab appears on the bottom navigation bar:
    * Interactive vector road map with smooth camera tracking.
    * Auto-suggest place and address search.
    * Recent destination quick-start list.
@@ -436,25 +467,9 @@ The **ACHIEVE** tab tracks riding records across all sessions:
 ### Smart Crash Detection & Emergency SOS
 MyRide includes an experimental, multi-stage Crash Detection & Emergency Response system designed to detect motorcycle accidents and alert designated emergency contacts with GPS coordinates.
 
-```
-+-------------------------------------------------------------------------------------------------+
-|                               CRASH DETECTION & EMERGENCY PIPELINE                              |
-|                                                                                                 |
-|   [STAGE 1: IMPACT SENSING]          [STAGE 2: SPEED VERIFICATION]    [STAGE 3: SOS COUNTDOWN]  |
-|   • Accelerometer (G-force >= 4G-7G) • Was riding speed > 10 km/h?    • 30-sec visible dialog   |
-|   • Gyroscope (Rotational >= 4-7 rad)• Did speed drop to 0 km/h?      • High-volume alert tone  |
-|   • OR Bike IMU chassis impact frame • Evaluated 3 sec post-impact    • Continuous vibration    |
-|                                                                       • Lock-button cancel      |
-+-------------------------------------------------------------------------------------------------+
-                                               |
-                                               v (If countdown expires without cancellation)
-+-------------------------------------------------------------------------------------------------+
-|                               [STAGE 4: EMERGENCY BROADCAST]                                    |
-|   • Automated SMS dispatched to Emergency Contacts via SMSManager                               |
-|   • Message contains live Google Maps pin: "EMERGENCY: I may have had a motorcycle crash..."    |
-|   • Device siren sounds at maximum volume to attract nearby bystanders                          |
-+-------------------------------------------------------------------------------------------------+
-```
+<p align="center">
+  <img src="docs/images/crash_detection_pipeline.jpg" alt="Smart Crash Detection & Emergency SOS Pipeline" width="100%">
+</p>
 
 ### Sensor Fusion & Impact Verification
 To avoid false alarms caused by dropping a phone or riding over potholes, MyRide uses dual-sensor verification:
@@ -535,9 +550,10 @@ For advanced verification, the **DEV** tab provides hardware diagnostics:
 > Operating a motorcycle is an inherently hazardous activity. Never operate your phone touchscreen, change settings, or read complex data while riding. All adjustments must be performed while safely stopped with the vehicle in neutral. The rider bears sole and absolute responsibility for vehicle operation and adherence to traffic laws at all times.
 
 ### Privacy Policy
-MyRide processes telemetry and navigation data **strictly locally on your device in real-time**:
-* Zero personal data, telemetry points, location coordinates, or notification contents are ever uploaded to remote servers or third-party ad networks.
-* Encrypted backup files remain strictly under your personal control.
+MyRide is **local-first** with no proprietary telemetry backend:
+* Motorcycle telemetry, ride history, service records, and notification mirroring are processed **locally on your device** — zero telemetry or ad-network tracking is sent to a MyRide server.
+* Map tiles, place search, and route requests connect directly to **Ola Maps** (using your configured API key) and **OpenStreetMap** over the internet.
+* Encrypted backup files remain strictly under your personal control (stored locally or in your own Google Drive when enabled).
 
 ### Trademark Notice
 * This software is an independent, community-developed open-source project.
@@ -545,4 +561,4 @@ MyRide processes telemetry and navigation data **strictly locally on your device
 * Product names, model designations (*Z900*, *Ninja*, *Versys*, *ZX-10R*, *ZX-6R*), and trademarks are referenced solely for nominative compatibility identification.
 
 ### License
-This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See the [LICENSE](LICENSE) file for complete details.
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See the [LICENSE](LICENSE) file and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for complete details and third-party attributions.

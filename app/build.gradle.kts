@@ -4,6 +4,7 @@ import java.util.Properties
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
+  jacoco
 }
 
 val keystorePropertiesFile = rootProject.file("keystore.properties")
@@ -20,8 +21,8 @@ android {
         applicationId = "com.kalaiselvan.ride"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 6
+        versionName = "1.0.5"
     }
 
     flavorDimensions += "tier"
@@ -46,6 +47,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            enableUnitTestCoverage = true
+        }
         release {
             isMinifyEnabled = false
             if (keystorePropertiesFile.exists()) {
@@ -78,6 +82,36 @@ android {
     }
 }
 
+tasks.register<JacocoReport>("jacocoTestReport") {
+    dependsOn("testProductionDebugUnitTest")
+    reports {
+        xml.required.set(true)
+        html.required.set(true)
+    }
+    val fileFilter = listOf(
+        "**/R.class",
+        "**/R$*.class",
+        "**/BuildConfig.*",
+        "**/Manifest*.*",
+        "**/*Test*.*",
+        "android/**/*.*"
+    )
+    val kotlinTree = fileTree("${layout.buildDirectory.get()}/intermediates/built_in_kotlinc/productionDebug/compileProductionDebugKotlin/classes") {
+        exclude(fileFilter)
+    }
+    val javaTree = fileTree("${layout.buildDirectory.get()}/intermediates/javac/productionDebug/classes") {
+        exclude(fileFilter)
+    }
+    classDirectories.setFrom(files(kotlinTree, javaTree))
+    sourceDirectories.setFrom(files("${project.projectDir}/src/main/java"))
+    executionData.setFrom(fileTree(layout.buildDirectory.get()) {
+        include(
+            "outputs/unit_test_code_coverage/productionDebugUnitTest/testProductionDebugUnitTest.exec",
+            "jacoco/testProductionDebugUnitTest.exec"
+        )
+    })
+}
+
 kotlin {
     jvmToolchain(17)
 }
@@ -99,6 +133,7 @@ dependencies {
 
   // Compose
   implementation(libs.androidx.compose.ui)
+  implementation(libs.androidx.compose.foundation)
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.compose.material3)
   // Tooling

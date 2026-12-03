@@ -61,7 +61,6 @@ Ride_*.tsv
 # Internal documentation, audit notes & rules
 AGENTS.md
 IP_AUDIT_REPORT.md
-THIRD_PARTY_NOTICES.md
 PROVENANCE.md
 TRADEMARKS.md
 ORIGINAL_IMPLEMENTATION.md
@@ -71,6 +70,7 @@ IMU_ACCELERATION_ANALYSIS.md
 cleanup.md
 *.md
 !README.md
+!THIRD_PARTY_NOTICES.md
 
 # AI coding agent artifacts, instructions & caches
 .agents/
@@ -79,3 +79,8 @@ cleanup.md
 .cursor/
 .gemini/
 .antigravity/
+
+# Temporary audio preview and release artifacts
+release/
+audio_preview/
+generate_audio.py

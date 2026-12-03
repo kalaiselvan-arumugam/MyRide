@@ -124,6 +124,8 @@ private fun RideHistoryContent() {
     var expandedSessionId by remember { mutableStateOf<String?>(null) }
     var fullscreenSession by remember { mutableStateOf<RideSession?>(null) }
     var sessionToDelete by remember { mutableStateOf<RideSession?>(null) }
+    var sessionToRename by remember { mutableStateOf<RideSession?>(null) }
+    var renameInput by remember { mutableStateOf("") }
 
     // Filter sessions by selected date or default to last 10 (with show all option)
     val displayedSessions = remember(completedSessions, selectedDateKey, showAllSessions) {
@@ -251,6 +253,10 @@ private fun RideHistoryContent() {
                     },
                     onDelete = {
                         sessionToDelete = session
+                    },
+                    onRename = {
+                        renameInput = session.title
+                        sessionToRename = session
                     }
                 )
             }
@@ -340,6 +346,76 @@ private fun RideHistoryContent() {
             containerColor = BgCard
         )
     }
+
+    // Rename Ride Dialog (Max 15 characters limit)
+    sessionToRename?.let { session ->
+        AlertDialog(
+            onDismissRequest = { sessionToRename = null },
+            title = {
+                Text(
+                    text = "Name This Ride",
+                    color = TextMain,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Set a custom title (e.g. Hill Run, Track Day). Max 15 characters.",
+                        color = TextMuted,
+                        fontSize = 12.5.sp
+                    )
+                    OutlinedTextField(
+                        value = renameInput,
+                        onValueChange = {
+                            if (it.length <= 15) renameInput = it
+                        },
+                        singleLine = true,
+                        placeholder = { Text("e.g. Track Day", color = TextMuted.copy(alpha = 0.5f)) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = AccentGreen,
+                            unfocusedBorderColor = ChipBorder,
+                            focusedTextColor = TextMain,
+                            unfocusedTextColor = TextMain
+                        ),
+                        trailingIcon = {
+                            Text(
+                                text = "${renameInput.length}/15",
+                                color = TextMuted,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(end = 8.dp)
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        RideSessionRecorder.renameSession(session.id, renameInput)
+                        sessionToRename = null
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentGreen)
+                ) {
+                    Text("Save", color = Color.Black, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { sessionToRename = null },
+                    shape = RoundedCornerShape(10.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, ChipBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextMuted)
+                ) {
+                    Text("Cancel", color = TextMuted)
+                }
+            },
+            containerColor = BgCard
+        )
+    }
 }
 
 @Composable
@@ -349,7 +425,8 @@ private fun RideLogCard(
     speedUnit: SpeedUnit,
     onToggleExpand: () -> Unit,
     onOpenFullscreen: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onRename: () -> Unit
 ) {
     var colorMode by remember { mutableStateOf(RideMapColorMode.SPEED) }
 
@@ -373,30 +450,61 @@ private fun RideLogCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .clip(if (isExpanded) RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp) else RoundedCornerShape(14.dp))
                 .clickable { onToggleExpand() }
                 .padding(14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                // Top line: Date and Duration (Duration shown only when collapsed; expanded card shows full breakdown below)
+                // Top line: Custom Title or Date + Rename Pen Icon
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = session.formattedDate,
-                        color = TextMain,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Column(modifier = Modifier.weight(1f, fill = false)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = session.displayTitle,
+                                color = TextMain,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .clickable { onRename() }
+                                    .padding(4.dp)
+                            ) {
+                                com.kalaiselvan.ride.ui.components.FlatIcon(
+                                    type = com.kalaiselvan.ride.ui.components.FlatIconType.EDIT,
+                                    tint = TextMuted.copy(alpha = 0.85f),
+                                    size = 13.dp
+                                )
+                            }
+                        }
+                        // If ride has a custom name, display the date in smaller text underneath
+                        if (session.title.isNotBlank()) {
+                            Text(
+                                text = session.formattedDate,
+                                color = TextMuted,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Normal,
+                                modifier = Modifier.padding(top = 1.dp)
+                            )
+                        }
+                    }
                     if (!isExpanded) {
                         Text(
                             text = session.formattedDuration,
                             color = TextMuted,
                             fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(start = 8.dp)
                         )
                     }
                 }
@@ -656,13 +764,36 @@ private fun RideLogCard(
                     }
                 }
 
-                // Delete Ride Action
+                // Action Row: Share as GPX & Delete Ride
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 8.dp, bottom = 4.dp),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    val hasGpsData = session.breadcrumbs.isNotEmpty()
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (hasGpsData) Color(0x1500E676) else TextMuted.copy(alpha = 0.12f))
+                            .clickable(enabled = hasGpsData) {
+                                com.kalaiselvan.ride.logs.ExportManager.exportRideAsGpx(context, session)
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "SHARE GPX",
+                            color = if (hasGpsData) Color(0xFF00E676) else TextMuted.copy(alpha = 0.4f),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                    }
+
                     Text(
                         text = "DELETE THIS RIDE",
                         color = Color(0xFFFF5252).copy(alpha = 0.85f),

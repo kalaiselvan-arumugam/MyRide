@@ -97,6 +97,9 @@ fun MapScreen(
     val predictions by OlaNavEngine.predictions.collectAsState()
     val isCalculatingRoute by OlaNavEngine.isCalculatingRoute.collectAsState()
     val lastLocation by OlaNavEngine.lastLocation.collectAsState()
+    val displayLocation by OlaNavEngine.displayLocation.collectAsState()
+    val hasStartedMoving by OlaNavEngine.hasStartedMoving.collectAsState()
+    val stepTotalDistanceMeters by OlaNavEngine.stepTotalDistanceMeters.collectAsState()
 
     val distanceToNextTurn by OlaNavEngine.distanceToNextTurn.collectAsState()
     val currentInstruction by OlaNavEngine.currentInstruction.collectAsState()
@@ -109,7 +112,17 @@ fun MapScreen(
     val currentStepIndex by OlaNavEngine.currentStepIndex.collectAsState()
 
     var mapBearing by remember { mutableStateOf(0f) }
+    var isHeadingUpMode by remember { mutableStateOf(false) }
     var resetNorthTrigger by remember { mutableStateOf(0L) }
+
+    LaunchedEffect(isNavigating) {
+        if (isNavigating) {
+            isHeadingUpMode = true
+        } else {
+            isHeadingUpMode = false
+            resetNorthTrigger = System.currentTimeMillis()
+        }
+    }
 
     var searchError by remember { mutableStateOf<String?>(null) }
     var recenterTrigger by remember { mutableStateOf(0L) }
@@ -298,7 +311,8 @@ fun MapScreen(
                         isRouteCelebrationActive = isRouteCelebrationActive,
                         isRouteCelebrationFlashing = isRouteCelebrationFlashing,
                         isBikeConnected = isBikeConnected,
-                        stepTotalMeters = currentRoute?.steps?.getOrNull(currentStepIndex)?.distanceMeters ?: 500
+                        stepTotalMeters = if (stepTotalDistanceMeters > 0) stepTotalDistanceMeters else (currentRoute?.steps?.getOrNull(currentStepIndex)?.distanceMeters ?: 500),
+                        hasStartedMoving = hasStartedMoving
                     )
                 } else if (previewRoute != null) {
                     CockpitRouteTargetHeader(
@@ -422,12 +436,13 @@ fun MapScreen(
                         onRouteSelected = { idx ->
                             OlaNavEngine.selectRouteIndex(idx)
                         },
-                        currentLocation = lastLocation,
+                        currentLocation = displayLocation ?: lastLocation,
                         compassHeading = telemetryState.headingDegrees,
                         onMapBearingChanged = { bearing -> mapBearing = bearing },
                         apiKey = userPrefs.olaMapsApiKey,
                         mapStyle = if (LocalThemeColors.current.isLight) "default-light-standard" else "default-dark-standard",
                         isNavigating = isNavigating,
+                        isHeadingUp = isHeadingUpMode,
                         recenterTrigger = recenterTrigger,
                         resetNorthTrigger = resetNorthTrigger,
                         modifier = Modifier.fillMaxSize()
@@ -469,13 +484,22 @@ fun MapScreen(
                             }
                         }
 
-                        // Tactical Compass Needle Button (Rotates with map bearing, snaps to North on tap)
+                        // Tactical Compass Needle Button (Rotates with map bearing, toggles Heading-Up / North-Up)
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
                                 .neumorphicCircleOuter(blurRadius = 6.dp)
                                 .clickable {
-                                    resetNorthTrigger = System.currentTimeMillis()
+                                    if (isNavigating) {
+                                        isHeadingUpMode = !isHeadingUpMode
+                                        if (isHeadingUpMode) {
+                                            recenterTrigger = System.currentTimeMillis()
+                                        } else {
+                                            resetNorthTrigger = System.currentTimeMillis()
+                                        }
+                                    } else {
+                                        resetNorthTrigger = System.currentTimeMillis()
+                                    }
                                 },
                             contentAlignment = Alignment.Center
                         ) {
@@ -489,13 +513,13 @@ fun MapScreen(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .graphicsLayer {
-                                            rotationZ = -mapBearing
+                                            rotationZ = mapBearing
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     FlatVectorIcon(
                                         pathString = "M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z",
-                                        tint = RpmRed,
+                                        tint = if (isHeadingUpMode) RpmGreen else RpmRed,
                                         size = 18.dp
                                     )
                                 }
@@ -515,12 +539,23 @@ fun MapScreen(
                                     val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
                                     val loc = lm?.let {
                                         try {
-                                            it.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-                                                ?: it.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+                                            val fused = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+                                                it.allProviders.contains(LocationManager.FUSED_PROVIDER)
+                                            ) {
+                                                it.getLastKnownLocation(LocationManager.FUSED_PROVIDER)
+                                            } else null
+                                            val gps = it.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                                            listOfNotNull(fused, gps)
+                                                .filter { cand -> !cand.hasAccuracy() || cand.accuracy <= 65f }
+                                                .maxByOrNull { cand -> cand.time }
                                         } catch (_: Exception) { null }
                                     }
-                                    if (loc != null) {
+                                    val activeLoc = lastLocation
+                                    if (loc != null && (activeLoc == null || loc.time > activeLoc.time)) {
                                         OlaNavEngine.updateLocationManually(loc)
+                                    }
+                                    if (isNavigating) {
+                                        isHeadingUpMode = true
                                     }
                                     OlaNavEngine.startLocationUpdates(context)
                                     recenterTrigger = System.currentTimeMillis()
@@ -1631,6 +1666,7 @@ private fun CockpitGuidanceHUD(
     isRouteCelebrationFlashing: Boolean = false,
     isBikeConnected: Boolean,
     stepTotalMeters: Int,
+    hasStartedMoving: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val (distanceDisplay, distanceUnit) = com.kalaiselvan.ride.utils.UnitConversions.formatDistanceValueAndUnit(distanceMeters)
@@ -1650,14 +1686,19 @@ private fun CockpitGuidanceHUD(
         else -> "TFT CONNECTED • LIVE STREAM"
     }
 
+    val isImminent = hasStartedMoving && distanceMeters <= 100
     val distColor = when {
-        distanceMeters <= 100 -> RpmYellow
+        isImminent -> RpmYellow
         else -> RpmGreen
     }
 
-    // Google Maps style turn approach countdown progress (e.g. 100m, 50m countdown)
+    // Turn approach countdown progress: stays at 0% until the bike departs from origin
     val safeStepTotal = if (stepTotalMeters > 0) stepTotalMeters else distanceMeters.coerceAtLeast(100)
-    val approachProgress = ((safeStepTotal - distanceMeters).toFloat() / safeStepTotal).coerceIn(0.04f, 1f)
+    val approachProgress = if (!hasStartedMoving) {
+        0f
+    } else {
+        ((safeStepTotal - distanceMeters).toFloat() / safeStepTotal).coerceIn(0f, 1f)
+    }
     val animatedApproach by animateFloatAsState(
         targetValue = approachProgress,
         label = "turnApproachProgress"
@@ -1773,8 +1814,12 @@ private fun CockpitGuidanceHUD(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (distanceMeters <= 100) "TURN IMMINENT" else "APPROACHING TURN",
-                        color = if (distanceMeters <= 100) RpmYellow else TextMuted,
+                        text = when {
+                            !hasStartedMoving -> "READY TO DEPART"
+                            isImminent -> "TURN IMMINENT"
+                            else -> "APPROACHING TURN"
+                        },
+                        color = if (isImminent) RpmYellow else TextMuted,
                         fontSize = 8.5.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.8.sp
@@ -1802,7 +1847,7 @@ private fun CockpitGuidanceHUD(
                             .clip(RoundedCornerShape(2.5.dp))
                             .background(
                                 brush = Brush.horizontalGradient(
-                                    colors = if (distanceMeters <= 100) {
+                                    colors = if (isImminent) {
                                         listOf(RpmYellow, Color(0xFFFFB300))
                                     } else {
                                         listOf(Color(0xFF00B050), RpmGreen)

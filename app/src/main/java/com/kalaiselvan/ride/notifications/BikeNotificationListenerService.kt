@@ -168,15 +168,79 @@ open class BikeNotificationListenerService : NotificationListenerService() {
                 android.media.AudioManager.MODE_RINGTONE
             )
         }
+
+        @Volatile
+        var instance: BikeNotificationListenerService? = null
+            private set
+
+        fun hasActiveCallNotification(): Boolean = activeKeys[TYPE_CALL]?.isNotEmpty() == true
+
+        fun clearCallKeys() {
+            activeKeys[TYPE_CALL]?.clear()
+        }
+
+        fun hasActiveExternalNav(): Boolean = activeNavNotifId != -1 && cachedNav != null
+
+        fun clearExternalNavCache(context: Context) {
+            activeNavNotifId = -1
+            lastNavKey = ""
+            lastValidDist = -1
+            lastValidUnit = 1
+            lastValidIcon = -1
+            cachedNav = null
+            persistCachedNavToDisk(context, null)
+        }
+
+        fun syncActiveNotificationsToBike() {
+            val svc = instance ?: return
+            try {
+                val activeNotifs = svc.activeNotifications ?: emptyArray()
+                val prefs = AppPreferences.getInstance(svc).userPreferences.value
+                val hasActiveMapsNav = prefs.turnByTurnNav &&
+                    prefs.navSource == NavSource.DEFAULT_MAP &&
+                    activeNotifs.any { isMapsPackage(it.packageName) && svc.isNavigationNotification(it) }
+
+                if (!hasActiveMapsNav && !com.kalaiselvan.ride.navigation.OlaNavEngine.isNavigating.value) {
+                    val hadStale = cachedNav != null || activeNavNotifId != -1
+                    clearExternalNavCache(svc)
+                    TelemetryEngine.getInstance(svc).updateNavigationState(false, "", 0, 0)
+                    if (hadStale) {
+                        LogStore.logEvent("Cleared stale cached external navigation (no active Maps notification)")
+                    }
+                    // Always ensure TFT clears any residual turn arrow on connect if no nav is active
+                    BikeGattManager.instance?.sendNavigationClear()
+                }
+
+                for (sbn in activeNotifs) {
+                    svc.onNotificationPosted(sbn)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error syncing active notifications to bike: ${e.message}")
+            }
+        }
     }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        instance = this
         LogStore.logEvent("BikeNotificationListenerService CONNECTED and ACTIVE")
-        restoreCachedNavFromDisk(this)
         try {
-            // Re-sync any current active call or message notifications
             val activeNotifs = activeNotifications ?: emptyArray()
+            val prefs = AppPreferences.getInstance(this).userPreferences.value
+            val hasActiveMapsNav = prefs.turnByTurnNav &&
+                prefs.navSource == NavSource.DEFAULT_MAP &&
+                activeNotifs.any { isMapsPackage(it.packageName) && isNavigationNotification(it) }
+
+            if (hasActiveMapsNav) {
+                restoreCachedNavFromDisk(this)
+            } else {
+                // Wipe any stale persisted nav from an earlier ride so it never ghosts onto the TFT on reconnect
+                clearExternalNavCache(this)
+                if (!com.kalaiselvan.ride.navigation.OlaNavEngine.isNavigating.value) {
+                    TelemetryEngine.getInstance(this).updateNavigationState(false, "", 0, 0)
+                }
+            }
+
             for (sbn in activeNotifs) {
                 onNotificationPosted(sbn)
             }
@@ -187,12 +251,18 @@ open class BikeNotificationListenerService : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
+        if (instance === this) instance = null
         LogStore.logEvent("BikeNotificationListenerService DISCONNECTED. Rebinding...")
         try {
             requestRebind(ComponentName(this, BikeNotificationListenerService::class.java))
         } catch (e: Exception) {
             Log.e(TAG, "Rebind failed: ${e.message}")
         }
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        super.onDestroy()
     }
 
     private fun categorizeNotification(sbn: StatusBarNotification): Int {
@@ -283,9 +353,12 @@ open class BikeNotificationListenerService : NotificationListenerService() {
 
         if (categoryType == TYPE_CALL && prefs.callNotifications) {
             val set = activeKeys.computeIfAbsent(TYPE_CALL) { java.util.concurrent.ConcurrentHashMap.newKeySet() }
-            set.add(notifKey)
-            LogStore.logEvent("TFT Incoming Call alert posted ($pkg)")
-            BikeGattManager.instance?.sendNotification(TYPE_CALL, STATUS_ADDED)
+            val newlyAdded = set.add(notifKey)
+            val gatt = BikeGattManager.instance
+            if (newlyAdded || gatt?.isTftCallIndicatorShown != true) {
+                LogStore.logEvent("TFT Call alert posted ($pkg)")
+                gatt?.sendNotification(TYPE_CALL, STATUS_ADDED)
+            }
         } else if (categoryType == TYPE_MAIL && prefs.smsNotifications) {
             val set = activeKeys.computeIfAbsent(TYPE_MAIL) { java.util.concurrent.ConcurrentHashMap.newKeySet() }
             set.add(notifKey)
@@ -551,6 +624,10 @@ open class BikeNotificationListenerService : NotificationListenerService() {
             val set = activeKeys[cat]
             if (set != null && set.remove(notifKey)) {
                 if (set.isEmpty()) {
+                    if (cat == TYPE_CALL && (BikeGattManager.instance?.isSystemCallOngoing() == true || isCallInProgress(this))) {
+                        LogStore.logEvent("Call notification removed ($pkg) while call still ongoing in OS; retaining TFT call state")
+                        continue
+                    }
                     val label = if (cat == TYPE_CALL) "Call" else "Message/SMS"
                     LogStore.logEvent("TFT $label alert cleared ($pkg)")
                     BikeGattManager.instance?.sendNotification(cat, STATUS_REMOVED)

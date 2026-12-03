@@ -186,7 +186,7 @@ class BluetoothStateReceiver : BroadcastReceiver() {
         lastAutoConnectTimestamp = now
 
         val engine = TelemetryEngine.getInstance(context)
-        if (!engine.state.value.isBtConnected && !engine.state.value.isBtConnecting) {
+        if (!engine.state.value.isBtConnected && !engine.isGattBusyConnecting()) {
             val savedMac = AppPreferences.getInstance(context).userPreferences.value.lastBikeMac
             val connectMac = targetMac.takeIf { !it.isNullOrBlank() } ?: savedMac
             if (!connectMac.isNullOrBlank()) {
@@ -194,9 +194,12 @@ class BluetoothStateReceiver : BroadcastReceiver() {
             } else {
                 engine.connect(isAutoConnect = !isDirect, isDirect = isDirect)
             }
+            // Promote to foreground service immediately so OS/OEM battery savers do not freeze GATT connection
+            BikeForegroundService.start(context, allowConnecting = true)
         }
 
-        // Attempt to launch MainActivity UI on screen
-        BackgroundBleScanner.launchApp(context)
+        if (!engine.isUiForeground && BikeGattManager.instance?.isPhoneCallOngoing() != true) {
+            BackgroundBleScanner.launchApp(context)
+        }
     }
 }

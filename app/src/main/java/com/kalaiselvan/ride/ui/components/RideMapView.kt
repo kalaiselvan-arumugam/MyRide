@@ -104,6 +104,17 @@ fun RideMapView(
               filter: brightness(92%) contrast(105%);
               -webkit-filter: brightness(92%) contrast(105%);
             }
+            .leaflet-control-attribution {
+              background: rgba(18, 20, 23, 0.72) !important;
+              color: #9AA4B2 !important;
+              font-size: 9px !important;
+              padding: 1px 6px !important;
+              border-top-left-radius: 6px;
+            }
+            .leaflet-control-attribution a {
+              color: #B8C4D4 !important;
+              text-decoration: none;
+            }
             .pin-marker {
               width: 14px; height: 14px; border-radius: 50%;
               border: 2px solid #FFFFFF;
@@ -136,10 +147,13 @@ fun RideMapView(
               try {
                 map = L.map('map', {
                   zoomControl: false,
-                  attributionControl: false,
+                  attributionControl: true,
                   center: [$centerLat, $centerLon],
                   zoom: 14
                 });
+                if (map.attributionControl) {
+                  map.attributionControl.setPrefix(false);
+                }
 
                 // Pure OpenStreetMap Tile Server
                 tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
