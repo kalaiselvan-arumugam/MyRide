@@ -22,7 +22,6 @@ import androidx.compose.ui.window.DialogProperties
 import com.kalaiselvan.ride.logs.RideSession
 import com.kalaiselvan.ride.preferences.SpeedUnit
 import com.kalaiselvan.ride.theme.*
-import com.kalaiselvan.ride.ui.screens.LegendChip
 import java.util.Locale
 
 @Composable
@@ -60,6 +59,7 @@ fun FullscreenMapDialog(
             RideMapView(
                 breadcrumbs = session.breadcrumbs,
                 colorMode = colorMode,
+                speedUnit = speedUnit,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -183,23 +183,11 @@ fun FullscreenMapDialog(
                     }
 
                     // Legend Chips row
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val unitStr = if (speedUnit == SpeedUnit.MPH) "mph" else "km/h"
-                        if (colorMode == RideMapColorMode.SPEED) {
-                            LegendChip(color = Color(0xFF00E676), label = "<40")
-                            LegendChip(color = Color(0xFFFFEA00), label = "40-75")
-                            LegendChip(color = Color(0xFFFF9100), label = "75-105")
-                            LegendChip(color = Color(0xFFFF1744), label = ">105 $unitStr")
-                        } else {
-                            LegendChip(color = Color(0xFF00E5FF), label = "<12°")
-                            LegendChip(color = Color(0xFF76FF03), label = "12-22°")
-                            LegendChip(color = Color(0xFFFFD600), label = "22-32°")
-                            LegendChip(color = Color(0xFFFF1744), label = ">32°")
-                        }
-                    }
+                    RideMapLegend(
+                        colorMode = colorMode,
+                        speedUnit = speedUnit,
+                        chipSpacing = 6.dp
+                    )
                 }
             }
         }

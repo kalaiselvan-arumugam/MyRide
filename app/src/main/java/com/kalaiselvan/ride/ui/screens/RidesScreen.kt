@@ -34,6 +34,7 @@ import com.kalaiselvan.ride.theme.*
 import com.kalaiselvan.ride.ui.components.FullscreenMapDialog
 import com.kalaiselvan.ride.ui.components.RideHistoryCalendar
 import com.kalaiselvan.ride.ui.components.RideMapColorMode
+import com.kalaiselvan.ride.ui.components.RideMapLegend
 import com.kalaiselvan.ride.ui.components.RideMapView
 import com.kalaiselvan.ride.ui.theme.neumorphicOuter
 import java.text.SimpleDateFormat
@@ -664,24 +665,11 @@ private fun RideLogCard(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 // Legend row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val unitStr = if (speedUnit == SpeedUnit.MPH) "mph" else "km/h"
-                    if (colorMode == RideMapColorMode.SPEED) {
-                        LegendChip(color = Color(0xFF00E676), label = "<40")
-                        LegendChip(color = Color(0xFFFFEA00), label = "40-75")
-                        LegendChip(color = Color(0xFFFF9100), label = "75-105")
-                        LegendChip(color = Color(0xFFFF1744), label = ">105 $unitStr")
-                    } else {
-                        LegendChip(color = Color(0xFF00E5FF), label = "<12°")
-                        LegendChip(color = Color(0xFF76FF03), label = "12-22°")
-                        LegendChip(color = Color(0xFFFFD600), label = "22-32°")
-                        LegendChip(color = Color(0xFFFF1744), label = ">32°")
-                    }
-                }
+                RideMapLegend(
+                    colorMode = colorMode,
+                    speedUnit = speedUnit,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -689,6 +677,7 @@ private fun RideLogCard(
                 RideMapView(
                     breadcrumbs = session.breadcrumbs,
                     colorMode = colorMode,
+                    speedUnit = speedUnit,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(230.dp)
@@ -757,8 +746,13 @@ private fun RideLogCard(
                             value = if (session.maxGForce > 0f) String.format(Locale.US, "%.2f G", session.maxGForce) else "--",
                             label = "G-FORCE"
                         )
+                        val avgFuelDisplay = if (speedUnit == SpeedUnit.MPH) {
+                            com.kalaiselvan.ride.utils.UnitConversions.kmPerLitreToMpg(session.avgFuelMileage)
+                        } else {
+                            session.avgFuelMileage
+                        }
                         DashSummaryTile(
-                            value = String.format(Locale.US, "%.1f", session.avgFuelMileage),
+                            value = String.format(Locale.US, "%.1f", avgFuelDisplay),
                             label = if (speedUnit == SpeedUnit.MPH) "MPG" else "KM/L"
                         )
                     }
@@ -833,30 +827,6 @@ private fun DashSummaryTile(
             fontSize = 8.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.5.sp
-        )
-    }
-}
-
-@Composable
-fun LegendChip(
-    color: Color,
-    label: String
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(color)
-        )
-        Text(
-            text = label,
-            color = TextMuted,
-            fontSize = 9.sp,
-            fontFamily = FontFamily.Monospace
         )
     }
 }

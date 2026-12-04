@@ -127,7 +127,7 @@ data class TelemetryState(
     val displayAvgMil: Float
         get() = when (speedUnit) {
             SpeedUnit.KMH -> avgMil
-            SpeedUnit.MPH -> avgMil * 2.35215f
+            SpeedUnit.MPH -> com.kalaiselvan.ride.utils.UnitConversions.kmPerLitreToMpg(avgMil)
         }
 
     val displayCoolantTemp: Int

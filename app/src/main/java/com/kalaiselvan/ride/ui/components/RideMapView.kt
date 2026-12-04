@@ -18,8 +18,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kalaiselvan.ride.logs.RideBreadcrumb
+import com.kalaiselvan.ride.preferences.SpeedUnit
 import com.kalaiselvan.ride.theme.BgCard
 import com.kalaiselvan.ride.theme.TextMuted
+import com.kalaiselvan.ride.utils.SpeedColorScale
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -33,6 +35,7 @@ enum class RideMapColorMode {
 fun RideMapView(
     breadcrumbs: List<RideBreadcrumb>,
     colorMode: RideMapColorMode = RideMapColorMode.SPEED,
+    speedUnit: SpeedUnit = SpeedUnit.KMH,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -78,6 +81,9 @@ fun RideMapView(
         }
         arr.toString()
     }
+
+    val speedBandsJs = remember(speedUnit) { SpeedColorScale.toJsArray(speedUnit) }
+    val speedFactor = remember(speedUnit) { SpeedColorScale.perKmh(speedUnit) }
 
     val mapHtml = remember(leafletCss, leafletJs) {
         """
@@ -137,6 +143,8 @@ fun RideMapView(
             var endMarker = null;
             var pendingData = null;
             var pendingMode = 'SPEED';
+            var pendingBands = null;
+            var pendingSpeedFactor = 1.0;
             window.isMapReady = false;
 
             function initMap() {
@@ -168,7 +176,7 @@ fun RideMapView(
                   if (map) {
                     map.invalidateSize(false);
                     if (pendingData) {
-                      drawRoute(pendingData, pendingMode);
+                      drawRoute(pendingData, pendingMode, pendingBands, pendingSpeedFactor);
                       pendingData = null;
                     }
                   }
@@ -178,7 +186,7 @@ fun RideMapView(
               }
             }
 
-            function getColor(speed, lean, mode) {
+            function getColor(speed, lean, mode, speedBands, speedFactor) {
               if (mode === 'LEAN') {
                 var l = Math.abs(lean || 0);
                 if (l < 12) return '#00E5FF'; // Cyan: Mild / Upright
@@ -186,18 +194,23 @@ fun RideMapView(
                 if (l < 32) return '#FFD600'; // Amber: Aggressive lean
                 return '#FF1744';              // Vivid Red: Extreme knee-down lean
               } else {
-                var s = speed || 0;
-                if (s < 40) return '#00E676';  // Green
-                if (s < 75) return '#FFEA00';  // Yellow
-                if (s < 105) return '#FF9100'; // Orange
-                return '#FF1744';              // Red
+                var s = (speed || 0) * (speedFactor || 1.0);
+                if (!speedBands || speedBands.length === 0) return '#9AA4B2';
+                for (var b = 0; b < speedBands.length; b++) {
+                  var upper = speedBands[b][0];
+                  var hex = speedBands[b][1];
+                  if (upper === null || s < upper) return hex;
+                }
+                return speedBands[speedBands.length - 1][1];
               }
             }
 
-            function drawRoute(dataJson, mode) {
+            function drawRoute(dataJson, mode, speedBands, speedFactor) {
               if (!map || !window.isMapReady) {
                 pendingData = dataJson;
                 pendingMode = mode;
+                pendingBands = speedBands;
+                pendingSpeedFactor = speedFactor;
                 return;
               }
               try {
@@ -254,7 +267,7 @@ fun RideMapView(
                   var p2 = pts[i+1];
                   var effSpeed = (p1.computedSpeed !== undefined) ? p1.computedSpeed : (p1.speed || 0);
                   var effLean = p1.lean || 0;
-                  var color = getColor(effSpeed, effLean, mode);
+                  var color = getColor(effSpeed, effLean, mode, speedBands, speedFactor);
                   var seg = L.polyline([[p1.lat, p1.lon], [p2.lat, p2.lon]], {
                     color: color,
                     weight: 5,
@@ -367,7 +380,7 @@ fun RideMapView(
                                 super.onPageFinished(view, url)
                                 isMapLoaded = true
                                 view?.postDelayed({
-                                    view.evaluateJavascript("drawRoute($breadcrumbsJson, '${colorMode.name}');", null)
+                                    view.evaluateJavascript("drawRoute($breadcrumbsJson, '${colorMode.name}', $speedBandsJs, $speedFactor);", null)
                                 }, 100)
                             }
 
@@ -389,7 +402,7 @@ fun RideMapView(
                     webViewRef = webView
                     if (isMapLoaded) {
                         webView.postDelayed({
-                            webView.evaluateJavascript("drawRoute($breadcrumbsJson, '${colorMode.name}');", null)
+                            webView.evaluateJavascript("drawRoute($breadcrumbsJson, '${colorMode.name}', $speedBandsJs, $speedFactor);", null)
                         }, 50)
                     }
                 },
