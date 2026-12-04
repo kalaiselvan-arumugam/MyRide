@@ -21,6 +21,12 @@ import com.kalaiselvan.ride.preferences.SpeedUnit
 import com.kalaiselvan.ride.theme.TextMuted
 import com.kalaiselvan.ride.utils.SpeedColorScale
 
+/**
+ * Shared Ride History legend for SPEED and LEAN modes.
+ *
+ * @param chipSpacing defaults to `8.dp` for inline cards; callers in tight overlays (e.g.
+ * `FullscreenMapDialog`) pass `6.dp` to fit beside the mode toggle.
+ */
 @Composable
 fun RideMapLegend(
     colorMode: RideMapColorMode,
@@ -34,30 +40,30 @@ fun RideMapLegend(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (colorMode == RideMapColorMode.SPEED) {
+            Text(
+                text = "SPEED (${SpeedColorScale.unitSuffix(speedUnit)})",
+                color = TextMuted,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Normal,
+                fontFamily = FontFamily.Monospace
+            )
             SpeedColorScale.bands(speedUnit).forEach { band ->
-                LegendChip(
+                SpeedLegendChip(
                     color = Color(band.argb),
                     label = band.label
                 )
             }
-            Text(
-                text = SpeedColorScale.unitSuffix(speedUnit),
-                color = TextMuted,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace
-            )
         } else {
-            LegendChip(color = Color(0xFF00E5FF), label = "<12°")
-            LegendChip(color = Color(0xFF76FF03), label = "12–<22°")
-            LegendChip(color = Color(0xFFFFD600), label = "22–<32°")
-            LegendChip(color = Color(0xFFFF1744), label = "≥32°")
+            SpeedLegendChip(color = Color(0xFF00E5FF), label = "<12°")
+            SpeedLegendChip(color = Color(0xFF76FF03), label = "12–<22°")
+            SpeedLegendChip(color = Color(0xFFFFD600), label = "22–<32°")
+            SpeedLegendChip(color = Color(0xFFFF1744), label = "≥32°")
         }
     }
 }
 
 @Composable
-fun LegendChip(
+fun SpeedLegendChip(
     color: Color,
     label: String
 ) {
@@ -75,6 +81,7 @@ fun LegendChip(
             text = label,
             color = TextMuted,
             fontSize = 9.sp,
+            fontWeight = FontWeight.Normal,
             fontFamily = FontFamily.Monospace
         )
     }

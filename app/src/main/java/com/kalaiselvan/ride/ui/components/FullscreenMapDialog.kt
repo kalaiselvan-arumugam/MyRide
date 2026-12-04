@@ -33,14 +33,14 @@ fun FullscreenMapDialog(
     var colorMode by remember { mutableStateOf(RideMapColorMode.SPEED) }
 
     val distStr = if (speedUnit == SpeedUnit.MPH) {
-        String.format(Locale.US, "%.1f mi", com.kalaiselvan.ride.utils.UnitConversions.kmToMiles(session.distanceKm))
+        String.format(Locale.US, "%.1f MI", com.kalaiselvan.ride.utils.UnitConversions.kmToMiles(session.distanceKm))
     } else {
-        String.format(Locale.US, "%.1f km", session.distanceKm)
+        String.format(Locale.US, "%.1f KM", session.distanceKm)
     }
     val peakSpeedStr = if (speedUnit == SpeedUnit.MPH) {
-        String.format(Locale.US, "%.0f mph", com.kalaiselvan.ride.utils.UnitConversions.kmhToMph(session.topSpeedKmh))
+        String.format(Locale.US, "%.0f MPH", com.kalaiselvan.ride.utils.UnitConversions.kmhToMph(session.topSpeedKmh))
     } else {
-        String.format(Locale.US, "%.0f km/h", session.topSpeedKmh)
+        String.format(Locale.US, "%.0f KM/H", session.topSpeedKmh)
     }
 
     Dialog(

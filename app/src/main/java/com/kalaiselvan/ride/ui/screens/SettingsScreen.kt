@@ -681,7 +681,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = if (userPrefs.speedUnit == SpeedUnit.KMH) "Displaying in km/h (ECU native)" else "Displaying in mph (Calculated)",
+                            text = if (userPrefs.speedUnit == SpeedUnit.KMH) "Displaying in KM/H (ECU native)" else "Displaying in MPH (Calculated)",
                             color = TextMuted,
                             fontSize = 10.sp
                         )
@@ -1035,6 +1035,48 @@ fun SettingsScreen(
                     checked = userPrefs.turnByTurnNav,
                     onCheckedChange = { appPrefs.setTurnByTurnNav(it) }
                 )
+
+                if (userPrefs.turnByTurnNav) {
+                    Divider()
+
+                    SettingToggleRow(
+                        label = "Curve Ahead Alerts",
+                        subtitle = "Speed-aware sharp bend & hairpin cues (headset chime or pocket vibration)",
+                        checked = userPrefs.curveAheadAlert,
+                        onCheckedChange = { appPrefs.setCurveAheadAlert(it) }
+                    )
+
+                    if (userPrefs.curveAheadAlert) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Curve Sensitivity", color = TextMuted, fontSize = 12.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(1 to "Relaxed", 2 to "Standard", 3 to "Sporty").forEach { (level, name) ->
+                                    val isSelected = userPrefs.curveSensitivity == level
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(if (isSelected) (if (theme.isLight) Color(0xFF00C853) else AccentGreen) else ChipBg)
+                                            .clickable { appPrefs.setCurveSensitivity(level) }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = name,
+                                            color = if (isSelected) (if (theme.isLight) Color.White else Color.Black) else TextMuted,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // ── Navigation Source Dropdown (Gated by turnByTurnNav) ──
                 var isNavSourceDropdownExpanded by remember { mutableStateOf(false) }
@@ -2292,7 +2334,11 @@ fun SettingsScreen(
                                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                                     Text("Speed Threshold Pulses", color = TextMain, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
                                     Text(
-                                        text = "2 pulses at 80 km/h, 3 pulses at 150 km/h, 4 pulses at 200 km/h",
+                                        text = if (userPrefs.speedUnit == SpeedUnit.MPH) {
+                                            "2 pulses at 50 MPH, 3 pulses at 93 MPH, 4 pulses at 124 MPH"
+                                        } else {
+                                            "2 pulses at 80 KM/H, 3 pulses at 150 KM/H, 4 pulses at 200 KM/H"
+                                        },
                                         color = TextMuted,
                                         fontSize = 11.5.sp
                                     )

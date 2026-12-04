@@ -56,6 +56,8 @@ import com.kalaiselvan.ride.bluetooth.BikeGattManager
 import com.kalaiselvan.ride.navigation.*
 import com.kalaiselvan.ride.preferences.AppPreferences
 import com.kalaiselvan.ride.preferences.RecentDestination
+import com.kalaiselvan.ride.preferences.SpeedUnit
+import com.kalaiselvan.ride.utils.UnitConversions
 import com.kalaiselvan.ride.telemetry.TelemetryEngine
 import com.kalaiselvan.ride.theme.*
 import com.kalaiselvan.ride.ui.components.FlatIcon
@@ -110,6 +112,7 @@ fun MapScreen(
     val isRouteCelebrationActive by OlaNavEngine.isRouteCelebrationActive.collectAsState()
     val isRouteCelebrationFlashing by OlaNavEngine.isRouteCelebrationFlashing.collectAsState()
     val currentStepIndex by OlaNavEngine.currentStepIndex.collectAsState()
+    val activeCurveAlert by OlaNavEngine.activeCurveAlert.collectAsState()
 
     var mapBearing by remember { mutableStateOf(0f) }
     var isHeadingUpMode by remember { mutableStateOf(false) }
@@ -312,8 +315,23 @@ fun MapScreen(
                         isRouteCelebrationFlashing = isRouteCelebrationFlashing,
                         isBikeConnected = isBikeConnected,
                         stepTotalMeters = if (stepTotalDistanceMeters > 0) stepTotalDistanceMeters else (currentRoute?.steps?.getOrNull(currentStepIndex)?.distanceMeters ?: 500),
-                        hasStartedMoving = hasStartedMoving
+                        hasStartedMoving = hasStartedMoving,
+                        speedUnit = userPrefs.speedUnit
                     )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = activeCurveAlert != null
+                        ) {
+                            activeCurveAlert?.let { curveAlert ->
+                                CurveAheadBanner(alert = curveAlert)
+                            }
+                        }
+                    }
                 } else if (previewRoute != null) {
                     CockpitRouteTargetHeader(
                         destinationName = previewRoute!!.destinationName,
@@ -585,6 +603,7 @@ fun MapScreen(
                             destinationName = currentRoute?.destinationName ?: "Destination",
                             totalRemainingMeters = totalRemainingDist,
                             totalInitialMeters = currentRoute?.totalDistanceMeters ?: 1,
+                            speedUnit = userPrefs.speedUnit,
                             onEndNavigation = {
                                 OlaNavEngine.stopNavigation(context)
                             }
@@ -598,6 +617,7 @@ fun MapScreen(
                                 OlaNavEngine.selectRouteIndex(idx)
                             },
                             autoChooseFastest = userPrefs.autoChooseFastestRoute,
+                            speedUnit = userPrefs.speedUnit,
                             onStartNavigation = {
                                 if (!isBikeConnected) {
                                     showBikeNotConnectedDialog = true
@@ -715,6 +735,7 @@ fun MapScreen(
                     } else if (recentDestinations.isNotEmpty() && searchQuery.isBlank()) {
                         RecentDestinationsSection(
                             recentItems = recentDestinations,
+                            speedUnit = userPrefs.speedUnit,
                             onClearAll = { appPrefs.clearRecentDestinations() },
                             onSelectRecent = { item ->
                                 if (!OlaNavEngine.isLocationServiceEnabled(context)) {
@@ -945,7 +966,7 @@ private suspend fun fetchAndPreviewRoute(
     routeResult.onSuccess { routes ->
         val firstRoute = routes.firstOrNull()
         if (firstRoute != null) {
-            val distKm = com.kalaiselvan.ride.utils.UnitConversions.formatDistanceMeters(firstRoute.totalDistanceMeters)
+            val distKm = UnitConversions.formatDistanceMeters(firstRoute.totalDistanceMeters)
             appPrefs.saveRecentDestination(
                 RecentDestination(
                     placeId = prediction.placeId,
@@ -954,7 +975,8 @@ private suspend fun fetchAndPreviewRoute(
                     lat = destLat,
                     lng = destLng,
                     routeSummary = firstRoute.summary,
-                    routeDistance = distKm
+                    routeDistance = distKm,
+                    routeDistanceMeters = firstRoute.totalDistanceMeters
                 )
             )
         }
@@ -994,11 +1016,12 @@ private suspend fun fetchAndPreviewRouteFromRecent(
     routeResult.onSuccess { routes ->
         val firstRoute = routes.firstOrNull()
         if (firstRoute != null) {
-            val distKm = com.kalaiselvan.ride.utils.UnitConversions.formatDistanceMeters(firstRoute.totalDistanceMeters)
+            val distKm = UnitConversions.formatDistanceMeters(firstRoute.totalDistanceMeters)
             AppPreferences.getInstance(context).saveRecentDestination(
                 item.copy(
                     routeSummary = firstRoute.summary,
-                    routeDistance = distKm
+                    routeDistance = distKm,
+                    routeDistanceMeters = firstRoute.totalDistanceMeters
                 )
             )
         }
@@ -1151,6 +1174,7 @@ private fun PredictionRowItem(
 @Composable
 private fun RecentDestinationsSection(
     recentItems: List<RecentDestination>,
+    speedUnit: SpeedUnit = SpeedUnit.KMH,
     onSelectRecent: (RecentDestination) -> Unit,
     onClearAll: () -> Unit = {}
 ) {
@@ -1215,10 +1239,14 @@ private fun RecentDestinationsSection(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val formattedDist = when {
+                                    item.routeDistanceMeters > 0 -> UnitConversions.formatDistanceMeters(item.routeDistanceMeters, speedUnit)
+                                    else -> item.routeDistance
+                                }
                                 val subtitle = when {
-                                    item.routeDistance.isNotBlank() && item.routeSummary.isNotBlank() ->
-                                        "${item.routeDistance} • ${item.routeSummary}"
-                                    item.routeDistance.isNotBlank() -> item.routeDistance
+                                    formattedDist.isNotBlank() && item.routeSummary.isNotBlank() ->
+                                        "$formattedDist • ${item.routeSummary}"
+                                    formattedDist.isNotBlank() -> formattedDist
                                     item.routeSummary.isNotBlank() -> item.routeSummary
                                     else -> item.secondaryText
                                 }
@@ -1325,11 +1353,12 @@ private fun RoutePreviewFlightDeck(
     selectedRouteIndex: Int = 0,
     onSelectRouteIndex: (Int) -> Unit = {},
     autoChooseFastest: Boolean = true,
+    speedUnit: SpeedUnit = SpeedUnit.KMH,
     onStartNavigation: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val distanceKm = String.format(java.util.Locale.US, "%.1f", route.totalDistanceMeters / 1000f)
+    val (distanceDisplay, distanceUnitLabel) = UnitConversions.formatDistanceValueAndUnit(route.totalDistanceMeters, speedUnit)
     val totalSeconds = route.totalDurationSeconds
     val hours = totalSeconds / 3600
     val minutes = (totalSeconds % 3600) / 60
@@ -1423,7 +1452,7 @@ private fun RoutePreviewFlightDeck(
                 Column(horizontalAlignment = Alignment.Start) {
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
-                            text = distanceKm,
+                            text = distanceDisplay,
                             color = TextMain,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
@@ -1432,7 +1461,7 @@ private fun RoutePreviewFlightDeck(
                             style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
                         )
                         Text(
-                            text = "km",
+                            text = distanceUnitLabel,
                             color = TextMuted,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Normal,
@@ -1524,7 +1553,13 @@ private fun RoutePreviewFlightDeck(
                     ((route.totalDistanceMeters / 1000f) / (route.totalDurationSeconds / 3600f)).toInt().coerceIn(15, 120)
                 } else 0
             }
-            val routeDetailTag = if (avgSpeedKmh > 0) "AVG $avgSpeedKmh KM/H • FASTEST" else "FASTEST ROUTE"
+            val avgSpeedDisplay = if (speedUnit == SpeedUnit.MPH) {
+                UnitConversions.kmhToMph(avgSpeedKmh.toFloat()).toInt()
+            } else {
+                avgSpeedKmh
+            }
+            val speedUnitLabel = if (speedUnit == SpeedUnit.MPH) "MPH" else "KM/H"
+            val routeDetailTag = if (avgSpeedKmh > 0) "AVG $avgSpeedDisplay $speedUnitLabel • FASTEST" else "FASTEST ROUTE"
 
             Box(
                 modifier = Modifier
@@ -1574,7 +1609,7 @@ private fun RoutePreviewFlightDeck(
                     // Progress bar showing distance remaining to next turn
                     if (route.steps.isNotEmpty()) {
                         val firstTurn = route.steps.first()
-                        val turnDistText = com.kalaiselvan.ride.utils.UnitConversions.formatDistanceMeters(firstTurn.distanceMeters)
+                        val turnDistText = UnitConversions.formatDistanceMeters(firstTurn.distanceMeters, speedUnit)
 
                         Column(
                             modifier = Modifier.fillMaxWidth(),
@@ -1667,9 +1702,10 @@ private fun CockpitGuidanceHUD(
     isBikeConnected: Boolean,
     stepTotalMeters: Int,
     hasStartedMoving: Boolean = true,
+    speedUnit: SpeedUnit = SpeedUnit.KMH,
     modifier: Modifier = Modifier
 ) {
-    val (distanceDisplay, distanceUnit) = com.kalaiselvan.ride.utils.UnitConversions.formatDistanceValueAndUnit(distanceMeters)
+    val (distanceDisplay, distanceUnit) = UnitConversions.formatDistanceValueAndUnit(distanceMeters, speedUnit)
 
     val statusDotColor = when {
         isRouteCelebrationActive -> RpmGreen
@@ -1866,15 +1902,11 @@ private fun CockpitActiveFlightDeck(
     destinationName: String,
     totalRemainingMeters: Int,
     totalInitialMeters: Int,
+    speedUnit: SpeedUnit = SpeedUnit.KMH,
     onEndNavigation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val remainingDisplay = when {
-        totalRemainingMeters >= 1000 -> String.format(java.util.Locale.US, "%.1f", totalRemainingMeters / 1000f)
-        totalRemainingMeters >= 10 -> "${(totalRemainingMeters / 10) * 10}"
-        else -> "$totalRemainingMeters"
-    }
-    val remainingUnit = if (totalRemainingMeters >= 1000) "km" else "m"
+    val (remainingDisplay, remainingUnit) = UnitConversions.formatDistanceValueAndUnit(totalRemainingMeters, speedUnit)
 
     val progressPercent = if (totalInitialMeters > 0) {
         (((totalInitialMeters - totalRemainingMeters).toFloat() / totalInitialMeters) * 100f).coerceIn(0f, 100f)
@@ -2124,6 +2156,73 @@ private fun CockpitStandbyView(
                 lineHeight = 16.sp
             )
         }
+    }
+}
+
+@Composable
+private fun CurveAheadBanner(alert: ActiveCurveAlert) {
+    val isUrgent = alert.alertLevel == CurveAlertLevel.URGENT
+    val accent = if (isUrgent) RpmRed else RpmYellow
+    val isLeft = alert.direction == CurveDirection.LEFT
+    val dirWord = if (isLeft) "LEFT" else "RIGHT"
+    val sevWord = when (alert.severity) {
+        CurveSeverity.HAIRPIN -> "HAIRPIN"
+        CurveSeverity.SHARP -> "SHARP CURVE"
+        CurveSeverity.MODERATE -> "CURVE"
+    }
+    val label = if (isUrgent) "$sevWord $dirWord • SLOW DOWN" else "$sevWord $dirWord"
+    val distText = if (alert.distanceMeters <= 10) "NOW" else "${alert.distanceMeters} m"
+
+    // Right-curving / U-turn SVG paths (flipped horizontally for LEFT)
+    val iconPath = if (alert.severity == CurveSeverity.HAIRPIN) {
+        "M19 7v4H5.83l3.58-3.59L8 6l-6 6 6 6 1.41-1.41L5.83 13H21V7h-2z"
+    } else {
+        "M14 6l-1.41 1.41L15.17 10H10c-3.31 0-6 2.69-6 6v4h2v-4c0-2.21 1.79-4 4-4h5.17l-2.58 2.59L14 16l5-5-5-5z"
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .neumorphicOuter(cornerRadius = 12.dp, blurRadius = 6.dp)
+            .background(accent.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .graphicsLayer {
+                        // Both base SVG paths point RIGHT; mirror horizontally for LEFT
+                        scaleX = if (isLeft) -1f else 1f
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                FlatVectorIcon(
+                    pathString = iconPath,
+                    tint = accent,
+                    size = 20.dp
+                )
+            }
+            Text(
+                text = label,
+                color = accent,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp
+            )
+        }
+
+        Text(
+            text = distText,
+            color = TextMain,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.ExtraBold
+        )
     }
 }
 

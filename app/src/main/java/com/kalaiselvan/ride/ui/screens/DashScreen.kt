@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.kalaiselvan.ride.preferences.SpeedUnit
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -258,7 +259,7 @@ fun DashScreenPortrait(
                         fontFamily = FontFamily.Monospace
                     )
                     Text(
-                        text = if (telemetry.speedUnitLabel == "MPH") "TRIP A (MI)" else "TRIP A (KM)",
+                        text = if (telemetry.speedUnit == SpeedUnit.MPH) "TRIP A (MI)" else "TRIP A (KM)",
                         color = TextMuted,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
@@ -394,7 +395,7 @@ fun DashScreenPortrait(
                         fontFamily = FontFamily.Monospace
                     )
                     Text(
-                        text = if (telemetry.speedUnitLabel == "MPH") "TRIP B (MI)" else "TRIP B (KM)",
+                        text = if (telemetry.speedUnit == SpeedUnit.MPH) "TRIP B (MI)" else "TRIP B (KM)",
                         color = TextMuted,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
@@ -422,7 +423,7 @@ fun DashScreenPortrait(
                 rangeKm = telemetry.displayRange,
                 avgMil = telemetry.displayAvgMil,
                 activeMode = telemetry.ridingMode,
-                unitLabel = telemetry.speedUnitLabel
+                speedUnit = telemetry.speedUnit
             )
         }
 
@@ -606,7 +607,7 @@ fun DashScreenLandscape(
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
-                            text = if (telemetry.speedUnitLabel == "MPH") "TRIP A (MI)" else "TRIP A (KM)",
+                            text = if (telemetry.speedUnit == SpeedUnit.MPH) "TRIP A (MI)" else "TRIP A (KM)",
                             color = TextMuted,
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold,
@@ -742,7 +743,7 @@ fun DashScreenLandscape(
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
-                            text = if (telemetry.speedUnitLabel == "MPH") "TRIP B (MI)" else "TRIP B (KM)",
+                            text = if (telemetry.speedUnit == SpeedUnit.MPH) "TRIP B (MI)" else "TRIP B (KM)",
                             color = TextMuted,
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold,
@@ -797,9 +798,10 @@ fun DashScreenLandscape(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Estimated Range
+                    val rangeUnit = if (telemetry.speedUnit == SpeedUnit.MPH) "MI" else "KM"
                     Column(horizontalAlignment = Alignment.Start) {
                         Text(
-                            text = if (telemetry.displayRange > 0) "${telemetry.displayRange} km" else "-- km",
+                            text = if (telemetry.displayRange > 0) "${telemetry.displayRange} $rangeUnit" else "-- $rangeUnit",
                             color = TextMain,
                             fontSize = 19.sp,
                             fontWeight = FontWeight.Bold,
@@ -841,7 +843,7 @@ fun DashScreenLandscape(
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
-                            text = if (telemetry.speedUnitLabel == "MPH") "AVG MPG" else "AVG KM/L",
+                            text = if (telemetry.speedUnit == SpeedUnit.MPH) "AVG MPG" else "AVG KM/L",
                             color = TextMuted,
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold,
@@ -914,10 +916,10 @@ fun DashScreenLandscape(
                             Text(text = "RIDE TIME", color = TextMuted, fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
                         }
 
-                        val distVal = if (telemetry.speedUnitLabel == "MPH") com.kalaiselvan.ride.utils.UnitConversions.kmToMiles(telemetry.sessionDistanceKm) else telemetry.sessionDistanceKm
+                        val distVal = if (telemetry.speedUnit == SpeedUnit.MPH) com.kalaiselvan.ride.utils.UnitConversions.kmToMiles(telemetry.sessionDistanceKm) else telemetry.sessionDistanceKm
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = String.format(java.util.Locale.US, "%.1f %s", distVal, if (telemetry.speedUnitLabel == "MPH") "mi" else "km"),
+                                text = String.format(java.util.Locale.US, "%.1f %s", distVal, if (telemetry.speedUnit == SpeedUnit.MPH) "MI" else "KM"),
                                 color = TextMain,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,

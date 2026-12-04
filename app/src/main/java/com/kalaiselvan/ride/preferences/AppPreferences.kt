@@ -91,7 +91,8 @@ data class RecentDestination(
     val lng: Double,
     val timestamp: Long = System.currentTimeMillis(),
     val routeSummary: String = "",
-    val routeDistance: String = ""
+    val routeDistance: String = "",
+    val routeDistanceMeters: Int = 0
 )
 
 data class UserPreferences(
@@ -190,7 +191,9 @@ data class UserPreferences(
     val audioRevLimitAlert: Boolean = true,
     val audioSpeedThresholdAlert: Boolean = true,
     val audioLeanAngleAlert: Boolean = true,
-    val audioLeanThresholdDeg: Int = 40
+    val audioLeanThresholdDeg: Int = 40,
+    val curveAheadAlert: Boolean = true,
+    val curveSensitivity: Int = 2
 )
 
 class AppPreferences private constructor(context: Context) {
@@ -293,6 +296,36 @@ class AppPreferences private constructor(context: Context) {
         private const val KEY_AUDIO_SPEED_THRESHOLD = "audio_speed_threshold_alert"
         private const val KEY_AUDIO_LEAN_ANGLE = "audio_lean_angle_alert"
         private const val KEY_AUDIO_LEAN_DEG = "audio_lean_threshold_deg"
+        private const val KEY_CURVE_AHEAD_ALERT = "curve_ahead_alert"
+        private const val KEY_CURVE_SENSITIVITY = "curve_sensitivity"
+
+        internal fun recentDestinationFromJson(obj: JSONObject): RecentDestination {
+            return RecentDestination(
+                placeId = obj.optString("placeId"),
+                mainText = obj.optString("mainText"),
+                secondaryText = obj.optString("secondaryText"),
+                lat = obj.optDouble("lat"),
+                lng = obj.optDouble("lng"),
+                timestamp = obj.optLong("timestamp", 0L),
+                routeSummary = obj.optString("routeSummary", ""),
+                routeDistance = obj.optString("routeDistance", ""),
+                routeDistanceMeters = obj.optInt("routeDistanceMeters", 0)
+            )
+        }
+
+        internal fun recentDestinationToJson(item: RecentDestination): JSONObject {
+            return JSONObject().apply {
+                put("placeId", item.placeId)
+                put("mainText", item.mainText)
+                put("secondaryText", item.secondaryText)
+                put("lat", item.lat)
+                put("lng", item.lng)
+                put("timestamp", item.timestamp)
+                put("routeSummary", item.routeSummary)
+                put("routeDistance", item.routeDistance)
+                put("routeDistanceMeters", item.routeDistanceMeters)
+            }
+        }
 
         fun getDefaultCurrencySymbol(): String {
             return try {
@@ -447,7 +480,9 @@ class AppPreferences private constructor(context: Context) {
             audioRevLimitAlert = prefs.getBoolean(KEY_AUDIO_REV_LIMIT, true),
             audioSpeedThresholdAlert = prefs.getBoolean(KEY_AUDIO_SPEED_THRESHOLD, true),
             audioLeanAngleAlert = prefs.getBoolean(KEY_AUDIO_LEAN_ANGLE, true),
-            audioLeanThresholdDeg = prefs.getInt(KEY_AUDIO_LEAN_DEG, 40)
+            audioLeanThresholdDeg = prefs.getInt(KEY_AUDIO_LEAN_DEG, 40),
+            curveAheadAlert = prefs.getBoolean(KEY_CURVE_AHEAD_ALERT, true),
+            curveSensitivity = prefs.getInt(KEY_CURVE_SENSITIVITY, 2).coerceIn(1, 3)
         )
     }
 
@@ -648,18 +683,7 @@ class AppPreferences private constructor(context: Context) {
                 val obj = arr.getJSONObject(i)
                 val ts = obj.optLong("timestamp", 0L)
                 if (ts >= cutoff) {
-                    list.add(
-                        RecentDestination(
-                            placeId = obj.optString("placeId"),
-                            mainText = obj.optString("mainText"),
-                            secondaryText = obj.optString("secondaryText"),
-                            lat = obj.optDouble("lat"),
-                            lng = obj.optDouble("lng"),
-                            timestamp = ts,
-                            routeSummary = obj.optString("routeSummary", ""),
-                            routeDistance = obj.optString("routeDistance", "")
-                        )
-                    )
+                    list.add(recentDestinationFromJson(obj))
                 }
             }
         } catch (_: Exception) {}
@@ -680,17 +704,7 @@ class AppPreferences private constructor(context: Context) {
         try {
             val arr = JSONArray()
             for (item in trimmed) {
-                val obj = JSONObject().apply {
-                    put("placeId", item.placeId)
-                    put("mainText", item.mainText)
-                    put("secondaryText", item.secondaryText)
-                    put("lat", item.lat)
-                    put("lng", item.lng)
-                    put("timestamp", item.timestamp)
-                    put("routeSummary", item.routeSummary)
-                    put("routeDistance", item.routeDistance)
-                }
-                arr.put(obj)
+                arr.put(recentDestinationToJson(item))
             }
             prefs.edit().putString(KEY_RECENT_DESTINATIONS, arr.toString()).apply()
         } catch (_: Exception) {}
@@ -1108,6 +1122,17 @@ class AppPreferences private constructor(context: Context) {
         _userPreferences.value = _userPreferences.value.copy(audioLeanThresholdDeg = deg)
     }
 
+    fun setCurveAheadAlert(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CURVE_AHEAD_ALERT, enabled).apply()
+        _userPreferences.value = _userPreferences.value.copy(curveAheadAlert = enabled)
+    }
+
+    fun setCurveSensitivity(level: Int) {
+        val clamped = level.coerceIn(1, 3)
+        prefs.edit().putInt(KEY_CURVE_SENSITIVITY, clamped).apply()
+        _userPreferences.value = _userPreferences.value.copy(curveSensitivity = clamped)
+    }
+
     fun getCrashEmergencyContacts(): List<EmergencyContact> {
         val json = _userPreferences.value.crashEmergencyContacts
         return try {
@@ -1240,6 +1265,8 @@ class AppPreferences private constructor(context: Context) {
             put("audioSpeedThresholdAlert", p.audioSpeedThresholdAlert)
             put("audioLeanAngleAlert", p.audioLeanAngleAlert)
             put("audioLeanThresholdDeg", p.audioLeanThresholdDeg)
+            put("curveAheadAlert", p.curveAheadAlert)
+            put("curveSensitivity", p.curveSensitivity)
         }
     }
 
@@ -1429,6 +1456,8 @@ class AppPreferences private constructor(context: Context) {
         if (json.has("audioSpeedThresholdAlert")) editor.putBoolean(KEY_AUDIO_SPEED_THRESHOLD, json.optBoolean("audioSpeedThresholdAlert", true))
         if (json.has("audioLeanAngleAlert")) editor.putBoolean(KEY_AUDIO_LEAN_ANGLE, json.optBoolean("audioLeanAngleAlert", true))
         if (json.has("audioLeanThresholdDeg")) editor.putInt(KEY_AUDIO_LEAN_DEG, json.optInt("audioLeanThresholdDeg", 40))
+        if (json.has("curveAheadAlert")) editor.putBoolean(KEY_CURVE_AHEAD_ALERT, json.optBoolean("curveAheadAlert", true))
+        if (json.has("curveSensitivity")) editor.putInt(KEY_CURVE_SENSITIVITY, json.optInt("curveSensitivity", 2).coerceIn(1, 3))
 
         editor.apply()
 

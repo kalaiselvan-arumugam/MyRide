@@ -1,8 +1,15 @@
 package com.kalaiselvan.ride.audio
 
+import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import com.kalaiselvan.ride.logs.LogStore
 import java.util.concurrent.Executors
 import kotlin.math.PI
@@ -67,6 +74,28 @@ object AudioAlertManager {
     // Lean Angle: 680 Hz gentle acoustic blip (85ms)
     private val leanBlipPcm: ShortArray by lazy {
         synthesizeMonoTone(freq = 680.0, durationMs = 85, volume = 0.70)
+    }
+
+    // Curve Ahead (Standard): 2 crisp 960 Hz chimes (90ms on, 70ms off)
+    private val curveStandardPcm: ShortArray by lazy {
+        synthesizeMonoSequence(
+            freq = 960.0,
+            pulseCount = 2,
+            pulseMs = 90,
+            gapMs = 70,
+            volume = 0.80
+        )
+    }
+
+    // Curve Ahead (Urgent / Hairpin): 3 rapid 1380 Hz tones (80ms on, 55ms off)
+    private val curveUrgentPcm: ShortArray by lazy {
+        synthesizeMonoSequence(
+            freq = 1380.0,
+            pulseCount = 3,
+            pulseMs = 80,
+            gapMs = 55,
+            volume = 0.88
+        )
     }
 
     // ── Audio Generation Helpers ─────────────────────────────────────
@@ -273,5 +302,64 @@ object AudioAlertManager {
     fun playLeanAlert(isLeft: Boolean) {
         // Plays directional chime: left ear on left lean, right ear on right lean
         playStereo(leanBlipPcm, isLeftChannel = isLeft, isRightChannel = !isLeft)
+    }
+
+    fun playCurveAlert(isLeft: Boolean, isUrgent: Boolean) {
+        val pcm = if (isUrgent) curveUrgentPcm else curveStandardPcm
+        playStereo(pcm, isLeftChannel = isLeft, isRightChannel = !isLeft)
+    }
+
+    /**
+     * Dispatches a curve-ahead alert adapted to the rider's setup:
+     * - If Bluetooth/wired helmet audio is connected -> directional stereo chime (L/R).
+     * - If no headset is connected (phone in pocket / bar-mounted) -> heavy pocket vibration only.
+     */
+    fun dispatchCurveAheadAlert(context: Context, isLeft: Boolean, isUrgent: Boolean) {
+        if (hasExternalAudioOutput(context)) {
+            playCurveAlert(isLeft = isLeft, isUrgent = isUrgent)
+        } else {
+            triggerPocketCurveVibration(context, isUrgent = isUrgent)
+        }
+    }
+
+    fun hasExternalAudioOutput(context: Context): Boolean {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        return outputs.any { dev ->
+            when (dev.type) {
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                AudioDeviceInfo.TYPE_USB_HEADSET -> true
+                else -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                        dev.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun triggerPocketCurveVibration(context: Context, isUrgent: Boolean) {
+        val pattern = if (isUrgent) {
+            longArrayOf(0, 220, 80, 220, 80, 220)
+        } else {
+            longArrayOf(0, 250, 100, 250)
+        }
+        try {
+            val effect = VibrationEffect.createWaveform(pattern, -1)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator?.vibrate(effect)
+            } else {
+                val v = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                v?.vibrate(effect)
+            }
+        } catch (e: Exception) {
+            LogStore.logEvent("AudioAlertManager: Curve vibration error: ${e.message}")
+        }
     }
 }

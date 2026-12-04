@@ -1125,6 +1125,9 @@ class TelemetryEngine private constructor(
 
         val now = System.currentTimeMillis()
 
+        // Gate cockpit audio alerts to connected headsets only (SOS/EmergencyBuzzer remains unaffected)
+        if (!com.kalaiselvan.ride.audio.AudioAlertManager.hasExternalAudioOutput(context)) return
+
         // 1. Rev Limit / Shift Lamp Alert (warm up Audio HAL at 85% RPM so alert plays instantly at redline)
         if (prefs.audioRevLimitAlert) {
             val limitRpm = if (shiftLampRpm > 0) shiftLampRpm else 11000 // Z900 redline default

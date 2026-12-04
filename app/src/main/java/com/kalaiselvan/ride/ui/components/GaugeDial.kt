@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kalaiselvan.ride.preferences.SpeedUnit
 import com.kalaiselvan.ride.telemetry.TelemetryState
 import com.kalaiselvan.ride.theme.*
 import com.kalaiselvan.ride.ui.theme.neumorphicCircleInner
@@ -323,7 +324,7 @@ fun GaugeDial(
                             }
                         }
                         Text(
-                            text = if (telemetry.speedUnitLabel == "MPH") "ODO MI" else "ODO KM",
+                            text = if (telemetry.speedUnit == SpeedUnit.MPH) "ODO MI" else "ODO KM",
                             color = TextMuted,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,

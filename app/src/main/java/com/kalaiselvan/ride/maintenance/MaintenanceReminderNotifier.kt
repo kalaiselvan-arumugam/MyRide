@@ -86,8 +86,10 @@ object MaintenanceReminderNotifier {
      */
     fun checkDistanceTriggerOnConnection(context: Context, currentOdo: Double) {
         if (currentOdo <= 0) return
+        val speedUnit = com.kalaiselvan.ride.preferences.AppPreferences.getInstance(context).userPreferences.value.speedUnit
+        val distUnit = if (speedUnit == com.kalaiselvan.ride.preferences.SpeedUnit.MPH) "MI" else "KM"
         val store = MaintenanceStore.getInstance(context)
-        val status = store.getStatus(currentOdo)
+        val status = store.getStatus(currentOdo, speedUnit)
         if (!status.hasActiveReminder || status.targetOdoKm == null) return
         val targetOdo = status.targetOdoKm
         val remainingKm = status.remainingKm ?: return
@@ -105,10 +107,14 @@ object MaintenanceReminderNotifier {
             lastDistanceNotifiedOdo = currentOdo
             lastDistanceNotifiedTimeMs = now
 
+            val currentDisplay = if (speedUnit == com.kalaiselvan.ride.preferences.SpeedUnit.MPH) com.kalaiselvan.ride.utils.UnitConversions.kmToMiles(currentOdo) else currentOdo
+            val targetDisplay = if (speedUnit == com.kalaiselvan.ride.preferences.SpeedUnit.MPH) com.kalaiselvan.ride.utils.UnitConversions.kmToMiles(targetOdo) else targetOdo
+            val remainingDisplay = if (speedUnit == com.kalaiselvan.ride.preferences.SpeedUnit.MPH) com.kalaiselvan.ride.utils.UnitConversions.kmToMiles(remainingKm) else remainingKm
+
             val (title, text) = if (status.isOverdue) {
-                "⚠️ Bike Service Overdue!" to "Odometer is ${String.format(Locale.US, "%.0f", currentOdo)} km (Target was ${String.format(Locale.US, "%.0f", targetOdo)} km). Schedule your service!"
+                "⚠️ Bike Service Overdue!" to "Odometer is ${String.format(Locale.US, "%.0f", currentDisplay)} $distUnit (Target was ${String.format(Locale.US, "%.0f", targetDisplay)} $distUnit). Schedule your service!"
             } else {
-                "🔧 Maintenance Due Soon" to "Next service due in ${String.format(Locale.US, "%.0f", remainingKm)} km (Target: ${String.format(Locale.US, "%.0f", targetOdo)} km)."
+                "🔧 Maintenance Due Soon" to "Next service due in ${String.format(Locale.US, "%.0f", remainingDisplay)} $distUnit (Target: ${String.format(Locale.US, "%.0f", targetDisplay)} $distUnit)."
             }
             sendNotification(context, NOTIF_ID_DISTANCE, title, text)
             LogStore.logEvent("Maintenance Alert (Distance): $title - $text")

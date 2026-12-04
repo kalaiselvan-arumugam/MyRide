@@ -49,19 +49,45 @@ object ExportManager {
         }
     }
 
+    internal fun formatSessionSummary(
+        session: RideSession,
+        speedUnit: com.kalaiselvan.ride.preferences.SpeedUnit
+    ): String {
+        val isMph = speedUnit == com.kalaiselvan.ride.preferences.SpeedUnit.MPH
+        val distVal = if (isMph) com.kalaiselvan.ride.utils.UnitConversions.kmToMiles(session.distanceKm) else session.distanceKm
+        val topSpeedVal = if (isMph) com.kalaiselvan.ride.utils.UnitConversions.kmhToMph(session.topSpeedKmh) else session.topSpeedKmh
+        val avgSpeedVal = if (isMph) com.kalaiselvan.ride.utils.UnitConversions.kmhToMph(session.avgSpeedKmh) else session.avgSpeedKmh
+        val fuelVal = if (isMph) com.kalaiselvan.ride.utils.UnitConversions.kmPerLitreToMpg(session.avgFuelMileage) else session.avgFuelMileage
+        val distUnit = if (isMph) "MI" else "KM"
+        val speedUnitStr = if (isMph) "MPH" else "KM/H"
+        val fuelUnit = if (isMph) "MPG" else "KM/L"
+        return """
+            === MyRide Session: ${session.displayTitle} ===
+            Date: ${session.formattedDate}
+            Duration: ${session.formattedDuration}
+            Distance: ${String.format(Locale.US, "%.1f", distVal)} $distUnit
+            Top Speed: ${topSpeedVal.toInt()} $speedUnitStr
+            Avg Speed: ${avgSpeedVal.toInt()} $speedUnitStr
+            Max Lean Left: ${session.maxLeanLeft.toInt()}°
+            Max Lean Right: ${session.maxLeanRight.toInt()}°
+            Avg Fuel: ${String.format(Locale.US, "%.1f", fuelVal)} $fuelUnit
+        """.trimIndent()
+    }
+
+    internal fun formatGpxShareText(
+        session: RideSession,
+        speedUnit: com.kalaiselvan.ride.preferences.SpeedUnit
+    ): String {
+        val isMph = speedUnit == com.kalaiselvan.ride.preferences.SpeedUnit.MPH
+        val shareDist = if (isMph) com.kalaiselvan.ride.utils.UnitConversions.kmToMiles(session.distanceKm) else session.distanceKm
+        val shareDistUnit = if (isMph) "MI" else "KM"
+        return "GPX route recorded with MyRide (${String.format(Locale.US, "%.1f", shareDist)} $shareDistUnit)."
+    }
+
     fun exportRideSession(context: Context, session: RideSession) {
         try {
-            val text = """
-                === MyRide Session: ${session.displayTitle} ===
-                Date: ${session.formattedDate}
-                Duration: ${session.formattedDuration}
-                Distance: ${String.format("%.1f", session.distanceKm)} km
-                Top Speed: ${session.topSpeedKmh.toInt()} km/h
-                Avg Speed: ${session.avgSpeedKmh.toInt()} km/h
-                Max Lean Left: ${session.maxLeanLeft.toInt()}°
-                Max Lean Right: ${session.maxLeanRight.toInt()}°
-                Avg Fuel: ${String.format("%.1f", session.avgFuelMileage)} km/l
-            """.trimIndent()
+            val speedUnit = com.kalaiselvan.ride.preferences.AppPreferences.getInstance(context).userPreferences.value.speedUnit
+            val text = formatSessionSummary(session, speedUnit)
 
             val exportDir = File(context.cacheDir, "export")
             if (!exportDir.exists()) exportDir.mkdirs()
@@ -150,11 +176,12 @@ object ExportManager {
                 file
             )
 
+            val speedUnit = com.kalaiselvan.ride.preferences.AppPreferences.getInstance(context).userPreferences.value.speedUnit
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "application/gpx+xml"
                 putExtra(Intent.EXTRA_SUBJECT, "MyRide GPX Route: ${session.formattedDate}")
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_TEXT, "GPX route recorded with MyRide (${String.format(Locale.US, "%.1f", session.distanceKm)} km).")
+                putExtra(Intent.EXTRA_TEXT, formatGpxShareText(session, speedUnit))
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
 

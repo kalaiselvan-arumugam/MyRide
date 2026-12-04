@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kalaiselvan.ride.preferences.SpeedUnit
 import com.kalaiselvan.ride.telemetry.TelemetryState
 import com.kalaiselvan.ride.theme.DialTrackBg
 import com.kalaiselvan.ride.theme.LocalThemeColors
@@ -34,7 +35,7 @@ fun RideModesAndStatsRow(
     rangeKm: Int,
     avgMil: Float,
     activeMode: String = "",
-    unitLabel: String = "KM/H",
+    speedUnit: SpeedUnit = SpeedUnit.KMH,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -57,7 +58,7 @@ fun RideModesAndStatsRow(
                     style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
                 )
                 Text(
-                    text = if (unitLabel == "MPH") "mi" else "km",
+                    text = if (speedUnit == SpeedUnit.MPH) "MI" else "KM",
                     color = TextMuted,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Normal,
@@ -104,7 +105,7 @@ fun RideModesAndStatsRow(
                     style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
                 )
                 Text(
-                    text = if (unitLabel == "MPH") "mpg" else "km/l",
+                    text = if (speedUnit == SpeedUnit.MPH) "MPG" else "KM/L",
                     color = TextMuted,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Normal,
@@ -113,7 +114,7 @@ fun RideModesAndStatsRow(
                 )
             }
             Text(
-                text = if (unitLabel == "MPH") "AVG MPG" else "AVG KM/L",
+                text = if (speedUnit == SpeedUnit.MPH) "AVG MPG" else "AVG KM/L",
                 color = TextMuted,
                 fontSize = 9.sp,
                 fontWeight = FontWeight.Bold,
@@ -375,7 +376,7 @@ fun SessionSummaryCard(
 
             // Distance
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                val distVal = if (telemetry.speedUnitLabel == "MPH") com.kalaiselvan.ride.utils.UnitConversions.kmToMiles(telemetry.sessionDistanceKm) else telemetry.sessionDistanceKm
+                val distVal = if (telemetry.speedUnit == SpeedUnit.MPH) com.kalaiselvan.ride.utils.UnitConversions.kmToMiles(telemetry.sessionDistanceKm) else telemetry.sessionDistanceKm
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
                         text = String.format(java.util.Locale.US, "%.1f", distVal),
@@ -386,7 +387,7 @@ fun SessionSummaryCard(
                         lineHeight = 21.sp
                     )
                     Text(
-                        text = if (telemetry.speedUnitLabel == "MPH") "mi" else "km",
+                        text = if (telemetry.speedUnit == SpeedUnit.MPH) "MI" else "KM",
                         color = TextMuted,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(start = 2.dp, bottom = 1.dp)

@@ -49,7 +49,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import com.kalaiselvan.ride.maintenance.MaintenanceStatus
 import com.kalaiselvan.ride.maintenance.MaintenanceStore
 import com.kalaiselvan.ride.maintenance.ServiceRecord
+import com.kalaiselvan.ride.preferences.SpeedUnit
 import com.kalaiselvan.ride.telemetry.TelemetryState
+import com.kalaiselvan.ride.utils.UnitConversions
 import com.kalaiselvan.ride.theme.*
 import com.kalaiselvan.ride.ui.components.CustomDatePickerDialog
 import com.kalaiselvan.ride.ui.components.FlatIcon
@@ -69,8 +71,9 @@ fun MaintenanceScreen(
     val store = remember { MaintenanceStore.getInstance(context) }
     val records by store.records.collectAsState()
 
+    val speedUnit = telemetry.speedUnit
     val currentOdo = telemetry.currentOdo
-    val status = remember(records, currentOdo) { store.getStatus(currentOdo) }
+    val status = remember(records, currentOdo, speedUnit) { store.getStatus(currentOdo, speedUnit) }
 
     var editingRecord by remember { mutableStateOf<ServiceRecord?>(null) }
     var isCreatingNew by remember { mutableStateOf(false) }
@@ -90,7 +93,7 @@ fun MaintenanceScreen(
         ) {
             // ── 1. Next Service Status Banner ──────────────────────────────
             item {
-                NextServiceStatusCard(status = status, currentOdo = currentOdo)
+                NextServiceStatusCard(status = status, currentOdo = currentOdo, speedUnit = speedUnit)
             }
 
             // ── 2. Service History Section Header ───────────────────────────
@@ -114,6 +117,7 @@ fun MaintenanceScreen(
                 items(records, key = { it.id }) { record ->
                     ServiceRecordCard(
                         record = record,
+                        speedUnit = speedUnit,
                         onViewReceipts = { viewingReceiptPaths = it },
                         onEdit = { editingRecord = record },
                         onDelete = { recordToDelete = record }
@@ -208,8 +212,10 @@ fun MaintenanceScreen(
 @Composable
 private fun NextServiceStatusCard(
     status: MaintenanceStatus,
-    currentOdo: Double
+    currentOdo: Double,
+    speedUnit: SpeedUnit
 ) {
+    val distUnit = if (speedUnit == SpeedUnit.MPH) "MI" else "KM"
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -253,10 +259,11 @@ private fun NextServiceStatusCard(
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 if (status.targetOdoKm != null && status.targetOdoKm > 0) {
+                    val targetDisplay = if (speedUnit == SpeedUnit.MPH) UnitConversions.kmToMiles(status.targetOdoKm) else status.targetOdoKm
                     Column(modifier = Modifier.weight(1f)) {
                         Text("TARGET ODO", color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            text = "${String.format(Locale.US, "%.0f", status.targetOdoKm)} KM",
+                            text = "${String.format(Locale.US, "%.0f", targetDisplay)} $distUnit",
                             color = TextMain,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
@@ -277,10 +284,11 @@ private fun NextServiceStatusCard(
                 }
 
                 if (currentOdo > 0) {
+                    val currentDisplay = if (speedUnit == SpeedUnit.MPH) UnitConversions.kmToMiles(currentOdo) else currentOdo
                     Column(modifier = Modifier.weight(1f)) {
                         Text("CURRENT ODO", color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            text = "${String.format(Locale.US, "%.0f", currentOdo)} KM",
+                            text = "${String.format(Locale.US, "%.0f", currentDisplay)} $distUnit",
                             color = AccentGreen,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
@@ -295,10 +303,13 @@ private fun NextServiceStatusCard(
 @Composable
 private fun ServiceRecordCard(
     record: ServiceRecord,
+    speedUnit: SpeedUnit,
     onViewReceipts: (List<String>) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val distUnit = if (speedUnit == SpeedUnit.MPH) "MI" else "KM"
+    val odoDisplay = if (speedUnit == SpeedUnit.MPH) UnitConversions.kmToMiles(record.odoKm) else record.odoKm
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -347,7 +358,7 @@ private fun ServiceRecordCard(
                     )
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
-                        text = "${String.format(Locale.US, "%.0f", record.odoKm)} KM",
+                        text = "${String.format(Locale.US, "%.0f", odoDisplay)} $distUnit",
                         color = AccentGreen,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
@@ -527,11 +538,17 @@ private fun ServiceRecordFormDialog(
     val appPrefs = remember { com.kalaiselvan.ride.preferences.AppPreferences.getInstance(context) }
     val userPrefs by appPrefs.userPreferences.collectAsState()
 
+    val speedUnit = userPrefs.speedUnit
+    val isMph = speedUnit == SpeedUnit.MPH
+    val distUnit = if (isMph) "MI" else "KM"
+    fun toDisplayDist(km: Double): Double = if (isMph) UnitConversions.kmToMiles(km) else km
+    fun toStorageKm(displayDist: Double): Double = if (isMph) UnitConversions.milesToKm(displayDist) else displayDist
+
     var serviceDateMs by remember { mutableStateOf(initialRecord?.serviceDateMs ?: System.currentTimeMillis()) }
     var odoText by remember {
         mutableStateOf(
-            if (initialRecord != null) String.format(Locale.US, "%.0f", initialRecord.odoKm)
-            else if (currentBikeOdo > 0) String.format(Locale.US, "%.0f", currentBikeOdo)
+            if (initialRecord != null) String.format(Locale.US, "%.0f", toDisplayDist(initialRecord.odoKm))
+            else if (currentBikeOdo > 0) String.format(Locale.US, "%.0f", toDisplayDist(currentBikeOdo))
             else ""
         )
     }
@@ -545,10 +562,11 @@ private fun ServiceRecordFormDialog(
     // Next service reminder targets
     var nextOdoText by remember {
         mutableStateOf(
-            if (initialRecord?.nextServiceOdoKm != null) String.format(Locale.US, "%.0f", initialRecord.nextServiceOdoKm)
+            if (initialRecord?.nextServiceOdoKm != null) String.format(Locale.US, "%.0f", toDisplayDist(initialRecord.nextServiceOdoKm))
             else {
-                val base = (odoText.toDoubleOrNull() ?: currentBikeOdo).takeIf { it > 0 } ?: 0.0
-                if (base > 0) String.format(Locale.US, "%.0f", base + 6000.0) else ""
+                val base = (odoText.toDoubleOrNull() ?: toDisplayDist(currentBikeOdo)).takeIf { it > 0 } ?: 0.0
+                val defaultInterval = if (isMph) 4000.0 else 6000.0
+                if (base > 0) String.format(Locale.US, "%.0f", base + defaultInterval) else ""
             }
         )
     }
@@ -563,30 +581,31 @@ private fun ServiceRecordFormDialog(
     val otherRecords = remember(existingRecords, initialRecord) {
         existingRecords.filter { it.id != initialRecord?.id }
     }
-    val maxPastOdo = remember(otherRecords, serviceDateMs) {
-        otherRecords.filter { it.serviceDateMs <= serviceDateMs }.maxOfOrNull { it.odoKm } ?: 0.0
+    val maxPastOdoDisplay = remember(otherRecords, serviceDateMs, isMph) {
+        val raw = otherRecords.filter { it.serviceDateMs <= serviceDateMs }.maxOfOrNull { it.odoKm } ?: 0.0
+        toDisplayDist(raw)
     }
-    val minFutureOdo = remember(otherRecords, serviceDateMs) {
-        otherRecords.filter { it.serviceDateMs > serviceDateMs }.minOfOrNull { it.odoKm }
+    val minFutureOdoDisplay = remember(otherRecords, serviceDateMs, isMph) {
+        otherRecords.filter { it.serviceDateMs > serviceDateMs }.minOfOrNull { it.odoKm }?.let { toDisplayDist(it) }
     }
 
     val currentOdoValue = odoText.toDoubleOrNull() ?: 0.0
     val odoError: String? = when {
         odoText.isNotBlank() && currentOdoValue <= 0.0 ->
-            "ODO must be greater than 0 km"
-        odoText.isNotBlank() && maxPastOdo > 0.0 && currentOdoValue < maxPastOdo ->
-            "ODO cannot be less than previous record (${maxPastOdo.toInt()} km)"
-        odoText.isNotBlank() && minFutureOdo != null && currentOdoValue > minFutureOdo ->
-            "ODO cannot be greater than subsequent record (${minFutureOdo.toInt()} km)"
+            "ODO must be greater than 0 $distUnit"
+        odoText.isNotBlank() && maxPastOdoDisplay > 0.0 && currentOdoValue < maxPastOdoDisplay ->
+            "ODO cannot be less than previous record (${maxPastOdoDisplay.toInt()} $distUnit)"
+        odoText.isNotBlank() && minFutureOdoDisplay != null && currentOdoValue > minFutureOdoDisplay ->
+            "ODO cannot be greater than subsequent record (${minFutureOdoDisplay.toInt()} $distUnit)"
         else -> null
     }
 
     val nextOdoValue = nextOdoText.toDoubleOrNull() ?: 0.0
     val nextOdoError: String? = if (!reminderEnabled) null else when {
         nextOdoText.isNotBlank() && nextOdoValue <= 0.0 ->
-            "Target ODO must be greater than 0 km"
+            "Target ODO must be greater than 0 $distUnit"
         nextOdoText.isNotBlank() && currentOdoValue > 0.0 && nextOdoValue <= currentOdoValue ->
-            "Target ODO must be greater than current ODO (${currentOdoValue.toInt()} km)"
+            "Target ODO must be greater than current ODO (${currentOdoValue.toInt()} $distUnit)"
         else -> null
     }
 
@@ -924,7 +943,11 @@ private fun ServiceRecordFormDialog(
                     ) {
                         Column {
                             FormSectionLabel("NEXT SERVICE REMINDERS")
-                            Text("Alerts 500 km or 15 days before due", color = TextMuted, fontSize = 11.sp)
+                            Text(
+                                text = if (isMph) "Alerts 311 MI or 15 days before due" else "Alerts 500 KM or 15 days before due",
+                                color = TextMuted,
+                                fontSize = 11.sp
+                            )
                         }
 
                         NeumorphicSwitch(
@@ -937,7 +960,7 @@ private fun ServiceRecordFormDialog(
                         // Next Service Odometer
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("TARGET KM", color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text("TARGET $distUnit", color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 OutlinedTextField(
                                     value = nextOdoText,
                                     onValueChange = { nextOdoText = it },
@@ -1009,15 +1032,19 @@ private fun ServiceRecordFormDialog(
                             }
                         }
 
-                        // Quick target presets (+6000 km, +12000 km)
+                        // Quick target presets
+                        val preset1 = if (isMph) 4000.0 else 6000.0
+                        val preset2 = if (isMph) 8000.0 else 12000.0
+                        val preset1Label = if (isMph) "+4,000 MI" else "+6,000 KM"
+                        val preset2Label = if (isMph) "+8,000 MI" else "+12,000 KM"
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PresetPill("+6,000 KM") {
-                                val base = odoText.toDoubleOrNull() ?: currentBikeOdo
-                                if (base > 0) nextOdoText = String.format(Locale.US, "%.0f", base + 6000.0)
+                            PresetPill(preset1Label) {
+                                val base = odoText.toDoubleOrNull() ?: toDisplayDist(currentBikeOdo)
+                                if (base > 0) nextOdoText = String.format(Locale.US, "%.0f", base + preset1)
                             }
-                            PresetPill("+12,000 KM") {
-                                val base = odoText.toDoubleOrNull() ?: currentBikeOdo
-                                if (base > 0) nextOdoText = String.format(Locale.US, "%.0f", base + 12000.0)
+                            PresetPill(preset2Label) {
+                                val base = odoText.toDoubleOrNull() ?: toDisplayDist(currentBikeOdo)
+                                if (base > 0) nextOdoText = String.format(Locale.US, "%.0f", base + preset2)
                             }
                             PresetPill("+6 Months") {
                                 nextDateMs = Calendar.getInstance().apply { timeInMillis = serviceDateMs; add(Calendar.MONTH, 6) }.timeInMillis
@@ -1053,7 +1080,7 @@ private fun ServiceRecordFormDialog(
                             val nextOdo = nextOdoText.toDoubleOrNull()
 
                             if (odo <= 0.0) {
-                                Toast.makeText(context, "Please enter current odometer reading (> 0 km)", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Please enter current odometer reading (> 0 $distUnit)", Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
                             if (odoError != null) {
@@ -1062,7 +1089,7 @@ private fun ServiceRecordFormDialog(
                             }
                             if (reminderEnabled) {
                                 if (nextOdo == null || nextOdo <= 0.0) {
-                                    Toast.makeText(context, "Please enter next target km", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Please enter next target $distUnit", Toast.LENGTH_SHORT).show()
                                     return@Button
                                 }
                                 if (nextOdoError != null) {
@@ -1078,13 +1105,13 @@ private fun ServiceRecordFormDialog(
                             val newRecord = ServiceRecord(
                                 id = initialRecord?.id ?: UUID.randomUUID().toString(),
                                 serviceDateMs = serviceDateMs,
-                                odoKm = odo,
+                                odoKm = toStorageKm(odo),
                                 totalCost = cost,
                                 currency = currency,
                                 notes = notes.trim(),
                                 receiptImagePaths = receiptPaths,
                                 nextServiceDateMs = if (reminderEnabled) nextDateMs else null,
-                                nextServiceOdoKm = if (reminderEnabled) nextOdo else null,
+                                nextServiceOdoKm = if (reminderEnabled && nextOdo != null) toStorageKm(nextOdo) else null,
                                 reminderEnabled = reminderEnabled
                             )
                             onSave(newRecord)

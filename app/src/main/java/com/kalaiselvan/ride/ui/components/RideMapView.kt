@@ -83,7 +83,7 @@ fun RideMapView(
     }
 
     val speedBandsJs = remember(speedUnit) { SpeedColorScale.toJsArray(speedUnit) }
-    val speedFactor = remember(speedUnit) { SpeedColorScale.perKmh(speedUnit) }
+    val speedFactor = remember(speedUnit) { SpeedColorScale.kmhToUnitFactor(speedUnit) }
 
     val mapHtml = remember(leafletCss, leafletJs) {
         """
@@ -195,7 +195,10 @@ fun RideMapView(
                 return '#FF1744';              // Vivid Red: Extreme knee-down lean
               } else {
                 var s = (speed || 0) * (speedFactor || 1.0);
-                if (!speedBands || speedBands.length === 0) return '#9AA4B2';
+                if (!speedBands || speedBands.length === 0) {
+                  console.warn('RideMapView: speedBands missing or empty');
+                  return '#9AA4B2';
+                }
                 for (var b = 0; b < speedBands.length; b++) {
                   var upper = speedBands[b][0];
                   var hex = speedBands[b][1];

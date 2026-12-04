@@ -10,6 +10,7 @@ import android.location.LocationManager
 import android.os.Bundle
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import com.kalaiselvan.ride.audio.AudioAlertManager
 import com.kalaiselvan.ride.bluetooth.BikeForegroundService
 import com.kalaiselvan.ride.bluetooth.BikeGattManager
 import com.kalaiselvan.ride.logs.LogStore
@@ -173,6 +174,9 @@ object OlaNavEngine {
     private val _stepTotalDistanceMeters = MutableStateFlow(0)
     val stepTotalDistanceMeters: StateFlow<Int> = _stepTotalDistanceMeters.asStateFlow()
 
+    private val _activeCurveAlert = MutableStateFlow<ActiveCurveAlert?>(null)
+    val activeCurveAlert: StateFlow<ActiveCurveAlert?> = _activeCurveAlert.asStateFlow()
+
     private var storedAppContext: Context? = null
     private var locationManager: LocationManager? = null
     private var navWakeLock: android.os.PowerManager.WakeLock? = null
@@ -191,6 +195,10 @@ object OlaNavEngine {
     private var lastTravelBearingTimeMs: Long = 0L
     private var routeCumDistances: DoubleArray = DoubleArray(0)
     private var stepPolyIndices: IntArray = IntArray(0)
+    private var routeCurves: List<CurveSegment> = emptyList()
+    private val curveStates = HashMap<Int, CurveAlertState>()
+    private var lastRiderDistMeters: Double = 0.0
+    private var lastRiderDistTimeMs: Long = 0L
 
     data class TftNavSnapshot(
         val mode: Int,
@@ -633,6 +641,11 @@ object OlaNavEngine {
         navStartLocation = null
         routeCumDistances = DoubleArray(0)
         stepPolyIndices = IntArray(0)
+        routeCurves = emptyList()
+        curveStates.clear()
+        lastRiderDistMeters = 0.0
+        lastRiderDistTimeMs = 0L
+        _activeCurveAlert.value = null
         _displayLocation.value = _lastLocation.value
         celebrationJob?.cancel()
         celebrationJob = null
@@ -939,6 +952,56 @@ object OlaNavEngine {
         // Rider is on wrong route if traveling opposite direction or rerouting
         _isWrongRoute.value = isTravellingOpposite || offRouteCount >= 2 || _isRerouting.value
 
+        // 8b. Speed-aware Curve Ahead Detection (zero extra API calls; uses overview=full polyline)
+        val prefs = storedAppContext?.let { AppPreferences.getInstance(it).userPreferences.value }
+        val curveAlertEnabled = prefs?.curveAheadAlert ?: true
+        if (curveAlertEnabled && journeyStarted && !isDestinationArrived && minPolylineDist <= 40.0 && routeCurves.isNotEmpty()) {
+            val rawRiderDist = (projection.totalPolylineMeters - projection.remainingPolylineMeters).coerceAtLeast(0.0)
+            val nowMs = System.currentTimeMillis()
+            val dtSec = if (lastRiderDistTimeMs > 0L) ((nowMs - lastRiderDistTimeMs) / 1000.0).coerceIn(0.5, 10.0) else 2.0
+            val maxPlausibleAdvance = (speedMps.coerceAtLeast(5.0f) * dtSec) + 45.0
+            val monotonicDist = if (lastRiderDistTimeMs == 0L) {
+                rawRiderDist
+            } else if (rawRiderDist >= lastRiderDistMeters && (rawRiderDist - lastRiderDistMeters) <= maxPlausibleAdvance) {
+                rawRiderDist
+            } else {
+                lastRiderDistMeters
+            }
+            lastRiderDistMeters = monotonicDist
+            lastRiderDistTimeMs = nowMs
+
+            val activeStepDist = stepPolyIndices.getOrNull(targetIndex)?.let { idx ->
+                routeCumDistances.getOrNull(idx)
+            }
+            val (hudCurveAlert, triggerEvent) = CurveAheadDetector.evaluateCurves(
+                riderDistMeters = monotonicDist,
+                speedMps = speedMps,
+                curves = routeCurves,
+                states = curveStates,
+                activeStepDistMeters = activeStepDist,
+                sensitivity = prefs?.curveSensitivity ?: 2
+            )
+            _activeCurveAlert.value = hudCurveAlert
+            if (triggerEvent != null) {
+                val alert = triggerEvent.alert
+                LogStore.logEvent(
+                    "CurveAhead: id=${alert.curveId} ${alert.severity} ${alert.direction} " +
+                        "dist=${alert.distanceMeters}m R=${"%.1f".format(alert.minRadiusMeters)}m " +
+                        "ay=${"%.2f".format(alert.lateralAccelMps2)} v=${"%.1f".format(speedMps)}m/s " +
+                        "level=${alert.alertLevel}"
+                )
+                storedAppContext?.let { ctx ->
+                    AudioAlertManager.dispatchCurveAheadAlert(
+                        context = ctx,
+                        isLeft = alert.direction == CurveDirection.LEFT,
+                        isUrgent = alert.alertLevel == CurveAlertLevel.URGENT
+                    )
+                }
+            }
+        } else {
+            _activeCurveAlert.value = null
+        }
+
         // 9. Update map-matched rider display coordinate & lane heading (only snap accurate fixes)
         val displayLoc = Location(location)
         val isAccurateForSnap = !location.hasAccuracy() || location.accuracy <= 25.0f
@@ -1213,19 +1276,15 @@ object OlaNavEngine {
     private fun prepareRouteGeometry(route: OlaRoute) {
         routeCumDistances = computeCumulativeDistances(route.polyline)
         stepPolyIndices = computeStepPolylineIndices(route.steps, route.polyline)
+        routeCurves = CurveAheadDetector.extractCurves(route.polyline, routeCumDistances)
+        curveStates.clear()
+        lastRiderDistMeters = 0.0
+        lastRiderDistTimeMs = 0L
+        _activeCurveAlert.value = null
     }
 
-    internal fun computeCumulativeDistances(polyline: List<OlaLatLng>): DoubleArray {
-        if (polyline.isEmpty()) return DoubleArray(0)
-        val cum = DoubleArray(polyline.size)
-        for (i in 1 until polyline.size) {
-            cum[i] = cum[i - 1] + haversineMeters(
-                polyline[i - 1].latitude, polyline[i - 1].longitude,
-                polyline[i].latitude, polyline[i].longitude
-            )
-        }
-        return cum
-    }
+    internal fun computeCumulativeDistances(polyline: List<OlaLatLng>): DoubleArray =
+        GeoMath.computeCumulativeDistances(polyline)
 
     internal fun computeStepPolylineIndices(steps: List<OlaManeuver>, polyline: List<OlaLatLng>): IntArray {
         if (steps.isEmpty()) return IntArray(0)
@@ -1340,32 +1399,14 @@ object OlaNavEngine {
         return remaining.coerceIn(0, route.totalDistanceMeters)
     }
 
-    internal fun angularDifferenceDegrees(a: Float, b: Float): Float {
-        var diff = abs((a - b + 360f) % 360f)
-        if (diff > 180f) diff = 360f - diff
-        return diff
-    }
+    internal fun angularDifferenceDegrees(a: Float, b: Float): Float =
+        GeoMath.angularDifferenceDegrees(a, b)
 
-    internal fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-        val r = 6_371_000.0
-        val dLat = Math.toRadians(lat2 - lat1)
-        val dLon = Math.toRadians(lon2 - lon1)
-        val a = sin(dLat / 2) * sin(dLat / 2) +
-            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) *
-            sin(dLon / 2) * sin(dLon / 2)
-        val c = 2 * atan2(sqrt(a), sqrt((1.0 - a).coerceAtLeast(0.0)))
-        return r * c
-    }
+    internal fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double =
+        GeoMath.haversineMeters(lat1, lon1, lat2, lon2)
 
-    internal fun bearingDegrees(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Float {
-        val phi1 = Math.toRadians(lat1)
-        val phi2 = Math.toRadians(lat2)
-        val dLon = Math.toRadians(lon2 - lon1)
-        val y = sin(dLon) * cos(phi2)
-        val x = cos(phi1) * sin(phi2) - sin(phi1) * cos(phi2) * cos(dLon)
-        val deg = Math.toDegrees(atan2(y, x)).toFloat()
-        return (deg + 360f) % 360f
-    }
+    internal fun bearingDegrees(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Float =
+        GeoMath.bearingDegrees(lat1, lon1, lat2, lon2)
 
     private fun hasLocationPermission(context: Context): Boolean {
         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
