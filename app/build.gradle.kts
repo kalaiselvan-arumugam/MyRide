@@ -21,8 +21,8 @@ android {
         applicationId = "com.kalaiselvan.ride"
         minSdk = 24
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.0.5"
+        versionCode = 7
+        versionName = "1.0.6"
     }
 
     flavorDimensions += "tier"
@@ -110,6 +110,29 @@ tasks.register<JacocoReport>("jacocoTestReport") {
             "jacoco/testProductionDebugUnitTest.exec"
         )
     })
+}
+
+tasks.register("updateReadmeVersion") {
+    val version = android.defaultConfig.versionName ?: return@register
+    val readmeFile = rootProject.file("README.md")
+    doLast {
+        if (!readmeFile.exists()) return@doLast
+        val content = readmeFile.readText()
+        val updated = content.replace(
+            Regex("""Release-v[^-]+-green\.svg"""),
+            "Release-v${version}-green.svg"
+        )
+        if (updated != content) {
+            readmeFile.writeText(updated)
+            println("Updated README.md release badge to v$version")
+        }
+    }
+}
+
+tasks.matching {
+    (it.name.startsWith("assemble") || it.name.startsWith("bundle")) && it.name.endsWith("Release")
+}.configureEach {
+    dependsOn("updateReadmeVersion")
 }
 
 kotlin {

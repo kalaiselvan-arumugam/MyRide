@@ -7,7 +7,7 @@
 [![Connectivity](https://img.shields.io/badge/BLE-Bluetooth%205.0%20GATT-0082FC?logo=bluetooth&logoColor=white)](https://www.bluetooth.com)
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen?logo=gradle)](https://github.com/kalaiselvan-a/MyRide)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.0.0-green.svg)](https://github.com/kalaiselvan-a/MyRide/releases)
+[![Release](https://img.shields.io/badge/Release-v1.0.5-green.svg)](https://github.com/kalaiselvan-a/MyRide/releases)
 
 > **Notice**: MyRide is an independent, community-developed companion application for motorcycle riders. It is **not** an official product of, nor affiliated with, Kawasaki Heavy Industries, Ltd., Kawasaki Motors Corp., or any of their regional subsidiaries.
 
@@ -116,15 +116,15 @@ Ensure you have the Android SDK (API 36) and Java 17 installed:
 ```bash
 git clone https://github.com/kalaiselvan-arumugam/MyRide.git
 cd MyRide
-./gradlew assembleDebug
+./gradlew assembleProductionDebug
 ```
 The compiled APK will be located at:
-`app/build/outputs/apk/debug/app-debug.apk`
+`app/build/outputs/apk/production/debug/app-production-debug.apk`
 
 ### Direct APK Installation
 1. Transfer the `.apk` file to your Android phone or install via ADB:
    ```bash
-   adb install -r app-debug.apk
+   adb install -r app-production-debug.apk
    ```
 2. If installing directly via phone browser, WhatsApp, or file manager, tap the downloaded APK and select **Install**.
 
