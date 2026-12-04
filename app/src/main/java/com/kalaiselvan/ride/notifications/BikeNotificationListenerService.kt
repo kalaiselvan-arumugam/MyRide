@@ -383,6 +383,68 @@ open class BikeNotificationListenerService : NotificationListenerService() {
             }
 
             handleMapsNotification(sbnNotNull)
+            checkNavAppConflict()
+        }
+    }
+
+    private var isNavConflictAlertActive = false
+    private var lastConflictPackages: Set<String> = emptySet()
+
+    private fun navAppDisplayName(pkg: String): String = when (pkg) {
+        MAPS_PACKAGE -> "Google Maps"
+        "com.google.android.apps.mapslite" -> "Google Maps Go"
+        WAZE_PACKAGE -> "Waze"
+        HERE_PACKAGE -> "HERE WeGo"
+        else -> pkg
+    }
+
+    private fun checkNavAppConflict() {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager ?: return
+            val activeNavApps = (activeNotifications ?: emptyArray())
+                .filter { isMapsPackage(it.packageName) && isNavigationNotification(it) }
+                .map { it.packageName }
+                .toSet()
+
+            if (activeNavApps.size > 1) {
+                if (!isNavConflictAlertActive || activeNavApps != lastConflictPackages) {
+                    val channelId = "nav_conflict_channel"
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                        val channel = android.app.NotificationChannel(
+                            channelId,
+                            "Navigation App Conflicts",
+                            android.app.NotificationManager.IMPORTANCE_HIGH
+                        ).apply {
+                            description = "Alerts when multiple navigation apps are active simultaneously"
+                        }
+                        nm.createNotificationChannel(channel)
+                    }
+
+                    val appNames = activeNavApps.map { navAppDisplayName(it) }.sorted().joinToString(" & ")
+                    val notif = Notification.Builder(this, channelId)
+                        .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                        .setContentTitle("Multiple Navigation Apps Active")
+                        .setContentText("$appNames are both navigating. Stop one to avoid TFT flickering.")
+                        .setStyle(
+                            Notification.BigTextStyle().bigText(
+                                "$appNames are both actively navigating. Stop one of them so turn-by-turn directions on your TFT don't flicker."
+                            )
+                        )
+                        .setAutoCancel(true)
+                        .build()
+
+                    nm.notify(9001, notif)
+                    isNavConflictAlertActive = true
+                    lastConflictPackages = activeNavApps
+                    LogStore.logEvent("Multiple nav apps active simultaneously: $appNames")
+                }
+            } else if (isNavConflictAlertActive) {
+                nm.cancel(9001)
+                isNavConflictAlertActive = false
+                lastConflictPackages = emptySet()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error checking nav app conflict: ${e.message}")
         }
     }
 
@@ -648,6 +710,7 @@ open class BikeNotificationListenerService : NotificationListenerService() {
         }
 
         if (isMapsPackage(pkg)) {
+            checkNavAppConflict()
             val isCallActive = activeKeys[TYPE_CALL]?.isNotEmpty() == true || isCallInProgress(this)
             if (isCallActive) {
                 LogStore.logEvent("Maps notification removed while phone call is active - retaining cluster navigation")
