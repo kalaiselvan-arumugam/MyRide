@@ -7,7 +7,7 @@
 [![Connectivity](https://img.shields.io/badge/BLE-Bluetooth%205.0%20GATT-0082FC?logo=bluetooth&logoColor=white)](https://www.bluetooth.com)
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen?logo=gradle)](https://github.com/kalaiselvan-a/MyRide)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.0.11-green.svg)](https://github.com/kalaiselvan-a/MyRide/releases)
+[![Release](https://img.shields.io/badge/Release-v1.0.12-green.svg)](https://github.com/kalaiselvan-a/MyRide/releases)
 
 > **Notice**: MyRide is an independent, community-developed companion application for motorcycle riders. It is **not** an official product of, nor affiliated with, Kawasaki Heavy Industries, Ltd., Kawasaki Motors Corp., or any of their regional subsidiaries.
 
@@ -56,6 +56,7 @@ MyRide is **local-first** (no proprietary MyRide cloud backend or user account):
    - [Engine Health & Trip Statistics](#engine-health--trip-statistics)
 4. [Turn-by-Turn Navigation](#4-turn-by-turn-navigation)
    - [Option A: Built-in Interactive Map (Ola Maps)](#option-a-built-in-interactive-map-ola-maps)
+   - [Speed-Aware Curve Ahead Alerts](#speed-aware-curve-ahead-alerts)
    - [Option B: External Map Mirroring (Google Maps, Waze, HERE WeGo)](#option-b-external-map-mirroring-google-maps-waze-here-wego)
    - [Multilingual Turn-by-Turn Engine](#multilingual-turn-by-turn-engine)
    - [Universal Location Sharing (WhatsApp / Maps Intents)](#universal-location-sharing)
@@ -286,6 +287,14 @@ MyRide delivers turn directions directly to your motorcycle's TFT instrument clu
    * Recent destination quick-start list.
    * Multi-route calculation displaying primary and alternate routes with ETA and distance.
    * Automatic TFT streaming: maneuver arrows and distance countdowns are generated directly from in-app GPS without third-party dependencies.
+
+### Speed-Aware Curve Ahead Alerts
+When navigating with Ola Maps, MyRide analyzes the fetched `overview=full` route polyline locally (with zero extra API calls) to detect upcoming **Moderate**, **Sharp**, and **Hairpin** bends:
+* **Physics-Based Triggering**: Evaluates lateral acceleration ($a_y = v^2 / R$) against your live speed and curve radius, with speed floors and a one-way per-curve state machine so each curve alerts once without spamming.
+* **Headset & Pocket Modes**:
+  * **Headset Connected (Bluetooth / Wired / USB-C)**: Plays directional stereo PCM chimes (left/right ear).
+  * **No Headset (Pocket / Bar-Mounted)**: Suppresses speaker audio (SOS/Crash buzzer remains unaffected) and triggers distinct heavy vibration patterns in-pocket.
+* **Glanceable Map HUD & Settings**: Displays a fixed-height directional banner with distance countdown on the Map screen, and supports **Relaxed / Standard / Sporty** sensitivity in **SETTINGS → Turn-by-Turn Navigation**.
 
 ### Option B: External Map Mirroring (Google Maps, Waze, HERE WeGo)
 1. In **SETTINGS**, set Navigation Source to **External Map (Google Maps, Waze, HERE)**.
