@@ -281,11 +281,7 @@ class TelemetryEngine private constructor(
             lastRecordedBreadcrumbLon = loc.longitude
             lastRecordedBreadcrumbTime = now
 
-            val leanAngle = if (_state.value.leanRight > _state.value.leanLeft) {
-                _state.value.leanRight
-            } else {
-                -_state.value.leanLeft
-            }
+            val leanAngle = _state.value.currentLean
             val liveSpeed = if (_state.value.speed > 0f) {
                 _state.value.speed
             } else if (loc.hasSpeed() && loc.speed > 0f) {
