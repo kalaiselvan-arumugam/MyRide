@@ -275,6 +275,7 @@ fun MainAppScreen(
                         context = context,
                         downloadUrl = update.downloadUrl,
                         versionName = update.latestVersionName,
+                        expectedSha256 = update.expectedSha256,
                         onProgress = { pct -> updateDownloadProgress = pct }
                     )
                     isDownloadingUpdate = false

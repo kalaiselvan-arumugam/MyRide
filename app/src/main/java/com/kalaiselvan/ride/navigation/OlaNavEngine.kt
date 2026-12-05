@@ -80,6 +80,18 @@ object OlaNavEngine {
         _navigateToMapTabTrigger.value = System.currentTimeMillis()
     }
 
+    internal fun setDebugCurveAlert(alert: ActiveCurveAlert?) {
+        _activeCurveAlert.value = alert
+        if (alert != null) {
+            engineScope.launch {
+                delay(2000L)
+                if (_activeCurveAlert.value == alert) {
+                    _activeCurveAlert.value = null
+                }
+            }
+        }
+    }
+
     fun setPendingSharedLocation(loc: ResolvedLocation?) {
         _pendingSharedLocation.value = loc
         if (loc != null) {
@@ -199,6 +211,10 @@ object OlaNavEngine {
     private val curveStates = HashMap<Int, CurveAlertState>()
     private var lastRiderDistMeters: Double = 0.0
     private var lastRiderDistTimeMs: Long = 0L
+    private var lastAnnouncedStepIndex: Int = -1
+    private var announcedFarCue: Boolean = false
+    private var announcedNearCue: Boolean = false
+    private var announcedArrival: Boolean = false
 
     data class TftNavSnapshot(
         val mode: Int,
@@ -498,10 +514,15 @@ object OlaNavEngine {
 
         activeApiKey = apiKey
         storedAppContext = context.applicationContext
+        val startPrefs = AppPreferences.getInstance(context).userPreferences.value
+        if (startPrefs.navigationVoiceEnabled || startPrefs.curveAlertUseTts) {
+            AudioAlertManager.warmUpIfIdle()
+        }
         _currentRoute.value = route
         prepareRouteGeometry(route)
         _currentStepIndex.value = 0
         _isNavigating.value = true
+        AudioAlertManager.warmUpTts(context)
         _hasStartedMoving.value = false
         _isRerouting.value = false
         _isWrongRoute.value = false
@@ -645,6 +666,10 @@ object OlaNavEngine {
         curveStates.clear()
         lastRiderDistMeters = 0.0
         lastRiderDistTimeMs = 0L
+        lastAnnouncedStepIndex = -1
+        announcedFarCue = false
+        announcedNearCue = false
+        announcedArrival = false
         _activeCurveAlert.value = null
         _displayLocation.value = _lastLocation.value
         celebrationJob?.cancel()
@@ -666,6 +691,7 @@ object OlaNavEngine {
 
         _currentRoute.value = null
         _previewRoute.value = null
+        AudioAlertManager.shutdownTts()
 
         // Send Frame 0x14 Mode 3 (Nav Clear) to bike TFT
         BikeGattManager.instance?.sendNavigationData(3, 0xFF, 0, 0x0F)
@@ -993,13 +1019,52 @@ object OlaNavEngine {
                 storedAppContext?.let { ctx ->
                     AudioAlertManager.dispatchCurveAheadAlert(
                         context = ctx,
-                        isLeft = alert.direction == CurveDirection.LEFT,
-                        isUrgent = alert.alertLevel == CurveAlertLevel.URGENT
+                        alert = alert,
+                        useTts = prefs?.curveAlertUseTts ?: true
                     )
                 }
             }
         } else {
             _activeCurveAlert.value = null
+        }
+
+        // 8c. Turn-by-Turn Voice Announcements (headset-only, distance-bucketed to prevent spam)
+        if (journeyStarted && (prefs?.navigationVoiceEnabled ?: true)) {
+            storedAppContext?.let { ctx ->
+                if (isDestinationArrived) {
+                    if (!announcedArrival) {
+                        announcedArrival = true
+                        val shortDest = route.destinationName
+                            .substringBefore(',')
+                            .trim()
+                            .take(40)
+                        val arrivalText = if (shortDest.isNotBlank()) {
+                            "You have arrived at $shortDest"
+                        } else {
+                            "You have arrived at your destination"
+                        }
+                        val useTts = AppPreferences.getInstance(ctx).userPreferences.value.curveAlertUseTts
+                        AudioAlertManager.speakNavigationInstruction(ctx, arrivalText, useTts = useTts)
+                    }
+                } else if (!isTravellingOpposite && !_isRerouting.value && offRouteCount < 2 && targetStep.instruction.isNotBlank()) {
+                    if (targetIndex != lastAnnouncedStepIndex) {
+                        lastAnnouncedStepIndex = targetIndex
+                        announcedFarCue = false
+                        announcedNearCue = false
+                    }
+                    if (!announcedFarCue && displayDist in 200..350) {
+                        announcedFarCue = true
+                        val rounded = ((displayDist + 25) / 50) * 50
+                        val useTts = AppPreferences.getInstance(ctx).userPreferences.value.curveAlertUseTts
+                        AudioAlertManager.speakNavigationInstruction(ctx, "${targetStep.instruction} in about $rounded meters", useTts = useTts)
+                    } else if (!announcedNearCue && displayDist in 25..100) {
+                        announcedNearCue = true
+                        val rounded = ((displayDist + 5) / 10) * 10
+                        val useTts = AppPreferences.getInstance(ctx).userPreferences.value.curveAlertUseTts
+                        AudioAlertManager.speakNavigationInstruction(ctx, "${targetStep.instruction} in $rounded meters", useTts = useTts)
+                    }
+                }
+            }
         }
 
         // 9. Update map-matched rider display coordinate & lane heading (only snap accurate fixes)
@@ -1280,6 +1345,10 @@ object OlaNavEngine {
         curveStates.clear()
         lastRiderDistMeters = 0.0
         lastRiderDistTimeMs = 0L
+        lastAnnouncedStepIndex = -1
+        announcedFarCue = false
+        announcedNearCue = false
+        announcedArrival = false
         _activeCurveAlert.value = null
     }
 

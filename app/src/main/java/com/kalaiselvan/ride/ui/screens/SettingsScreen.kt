@@ -1040,6 +1040,15 @@ fun SettingsScreen(
                     Divider()
 
                     SettingToggleRow(
+                        label = "Turn-by-Turn Voice",
+                        subtitle = "Spoken turn & arrival cues (headset only)",
+                        checked = userPrefs.navigationVoiceEnabled,
+                        onCheckedChange = { appPrefs.setNavigationVoiceEnabled(it) }
+                    )
+
+                    Divider()
+
+                    SettingToggleRow(
                         label = "Curve Ahead Alerts",
                         subtitle = "Speed-aware sharp bend & hairpin cues (headset chime or pocket vibration)",
                         checked = userPrefs.curveAheadAlert,
@@ -2249,7 +2258,7 @@ fun SettingsScreen(
                         letterSpacing = 2.sp
                     )
                     Text(
-                        text = if (isAudioAlertsCardExpanded) "Helmet & TWS synthesized sound cues" else (if (userPrefs.audioAlertsEnabled) "Enabled (Rev, Speed & Lean)" else "Disabled"),
+                        text = if (isAudioAlertsCardExpanded) "Earphones/helmet synthesized sound cues" else (if (userPrefs.audioAlertsEnabled) "Enabled (Rev, Speed, Lean & Nav)" else "Disabled"),
                         color = TextMuted.copy(alpha = 0.6f),
                         fontSize = 10.sp
                     )
@@ -2283,7 +2292,7 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text("Enable Audio Alerts", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                             Text(
-                                text = "Plays synthesized pulse tones in helmet/earbuds when thresholds are reached",
+                                text = "Plays synthesized pulse tones & cues in earphones/helmet when thresholds are reached",
                                 color = TextMuted,
                                 fontSize = 12.sp
                             )
@@ -2304,6 +2313,41 @@ fun SettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Divider()
+
+                            // Navigation & Curve Alerts Mode (TTS vs Chimes)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text("Navigation & Curve Alerts", color = TextMain, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        text = "Choose spoken TTS voice or synthesized chimes",
+                                        color = TextMuted,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(true to "TTS", false to "Chimes").forEach { (useTts, label) ->
+                                        val isSelected = userPrefs.curveAlertUseTts == useTts
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(if (isSelected) (if (theme.isLight) Color(0xFF00C853) else AccentGreen) else ChipBg)
+                                                .clickable { appPrefs.setCurveAlertUseTts(useTts) }
+                                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                color = if (isSelected) (if (theme.isLight) Color.White else Color.Black) else TextMuted,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        }
+                                    }
+                                }
+                            }
 
                             // 1. Rev Limit Alert
                             Row(

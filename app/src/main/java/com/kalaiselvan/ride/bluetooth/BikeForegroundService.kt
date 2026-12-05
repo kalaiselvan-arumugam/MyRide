@@ -362,6 +362,9 @@ class BikeForegroundService : Service() {
             val nowElapsed = android.os.SystemClock.elapsedRealtime()
             val wasHeld = wakeLock?.isHeld == true
             if (!wasHeld || (nowElapsed - lastWakeLockAcquireMs) >= 60_000L) {
+                if (wasHeld) {
+                    wakeLock?.release()
+                }
                 wakeLock?.acquire(30 * 60 * 1000L) // Refresh 30-minute safety timeout continuously during long rides
                 lastWakeLockAcquireMs = nowElapsed
                 if (!wasHeld) {

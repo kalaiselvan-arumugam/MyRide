@@ -70,6 +70,7 @@ class BikeGattManager(
 ) {
     private var bluetoothGatt: BluetoothGatt? = null
     private var writeChar: BluetoothGattCharacteristic? = null
+    @Volatile
     var lastMac: String? = null
         private set
     val connectedDevice: BluetoothDevice? get() = bluetoothGatt?.device
@@ -105,7 +106,7 @@ class BikeGattManager(
 
     var onReconnectStandbyEntered: (() -> Unit)? = null
 
-    private var seqCounter: Int = 0
+    private val seqCounter = java.util.concurrent.atomic.AtomicInteger(0)
     private var heartbeatJob: Job? = null
     private var watchdogJob: Job? = null
     private var reconnectJob: Job? = null
@@ -144,14 +145,15 @@ class BikeGattManager(
     @Volatile private var lastConnectionPriorityApplied: Int = -1
     @Volatile private var lastPhoneStatusSentMs: Long = 0L
 
-    private var lastConnectTime: Long = 0L
-    private var consecutiveRapidDisconnects: Int = 0
-    private var consecutiveFailedConnects: Int = 0
+    @Volatile private var lastConnectTime: Long = 0L
+    @Volatile private var consecutiveRapidDisconnects: Int = 0
+    @Volatile private var consecutiveFailedConnects: Int = 0
+    @Volatile private var negotiatedMtu: Int = 23
 
-    private var clockSynced: Boolean = false
-    private var lastShiftLampStatus: Int = 0
-    private var lastShiftLampLevel: Int = 0
-    private var cachedInfoConfig: ByteArray? = null
+    @Volatile private var clockSynced: Boolean = false
+    @Volatile private var lastShiftLampStatus: Int = 0
+    @Volatile private var lastShiftLampLevel: Int = 0
+    @Volatile private var cachedInfoConfig: ByteArray? = null
 
     init {
         instance = this
@@ -345,7 +347,10 @@ class BikeGattManager(
 
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
             if (gatt !== bluetoothGatt) return
-            LogStore.logEvent("MTU set to $mtu (status=$status). Discovering bike services...")
+            if (status == BluetoothGatt.GATT_SUCCESS && mtu >= 23) {
+                negotiatedMtu = mtu
+            }
+            LogStore.logEvent("MTU set to $mtu (status=$status, active=$negotiatedMtu). Discovering bike services...")
             startServiceDiscoveryOnce(gatt)
         }
 
@@ -558,6 +563,12 @@ class BikeGattManager(
             opDone(token)
             return
         }
+        val maxPayload = (negotiatedMtu - 3).coerceAtLeast(20)
+        if (frame.data.size > maxPayload) {
+            LogStore.logEvent("Write dropped, frame (${frame.data.size}B) exceeds MTU payload ($maxPayload B): ${frame.label}")
+            opDone(token)
+            return
+        }
 
         waiting = WAIT_WRITE
         opTimeoutJob?.cancel()
@@ -730,6 +741,7 @@ class BikeGattManager(
         writeChar = null
         clockSynced = false
         cachedInfoConfig = null
+        negotiatedMtu = 23
     }
 
     private fun runHandshake(gatt: BluetoothGatt) {
@@ -737,7 +749,7 @@ class BikeGattManager(
             val frame = ByteArray(15) { 0xFF.toByte() }
             frame[0] = frameId
             frame[1] = len
-            frame[2] = (seqCounter++ and 0xFF).toByte()
+            frame[2] = (seqCounter.getAndIncrement() and 0xFF).toByte()
             enqueueWrite(frame, label, urgent = false)
         }
 
@@ -767,7 +779,7 @@ class BikeGattManager(
         val f42 = ByteArray(15) { 0xFF.toByte() }
         f42[0] = 0x42.toByte()
         f42[1] = 0x0C.toByte()
-        f42[2] = (seqCounter++ and 0xFF).toByte()
+        f42[2] = (seqCounter.getAndIncrement() and 0xFF).toByte()
         f42[3] = 0x01.toByte()
         enqueueWrite(f42, "0x42 LiveStreamAck", urgent = false)
 
@@ -918,26 +930,11 @@ class BikeGattManager(
         }
     }
 
-    private fun getInfoConfigMode(index: Int, mask: Int): Int {
-        val cfg = cachedInfoConfig ?: return -1
-        if (cfg.size <= index) return -1
-        val b = cfg[index].toInt() and 0xFF
-        var m = mask
-        var shift = 0
-        while (m and 1 == 0 && shift < 8) {
-            m = m shr 1
-            shift++
-        }
-        val v = (b and mask) shr shift
-        return if (v in 0..1) v else -1
-    }
+    private fun getInfoConfigMode(index: Int, mask: Int): Int =
+        BikeFrameDecoder.getInfoConfigMode(cachedInfoConfig, index, mask)
 
-    private fun readImuAxis(v: ByteArray, a: Int, b: Int, hi: Int, lo: Int): Float? {
-        if (v.size <= maxOf(hi, lo)) return null
-        if ((v[a].toInt() and 0xFF) == 0xFF && (v[b].toInt() and 0xFF) == 0xFF) return null
-        val x = ((v[hi].toInt() and 0xFF) shl 8) or (v[lo].toInt() and 0xFF)
-        return if (x == 0) null else (x * 4.1768f / 32768.0f) - 4.1768f
-    }
+    private fun readImuAxis(v: ByteArray, a: Int, b: Int, hi: Int, lo: Int): Float? =
+        BikeFrameDecoder.readImuAxis(v, a, b, hi, lo)
 
     private fun parseFrame(data: ByteArray) {
         val frameId = data[0].toInt() and 0xFF
@@ -1605,7 +1602,7 @@ class BikeGattManager(
         val frame = ByteArray(15)
         frame[0] = 0x1B.toByte()
         frame[1] = 0x0C.toByte()
-        frame[2] = (seqCounter++ and 0xFF).toByte()
+        frame[2] = (seqCounter.getAndIncrement() and 0xFF).toByte()
         frame[3] = 0xFF.toByte()
         frame[4] = 0xFF.toByte()
         frame[5] = 0x05.toByte()
@@ -1635,7 +1632,7 @@ class BikeGattManager(
         val frame = ByteArray(15)
         frame[0] = 0x1B.toByte()
         frame[1] = 0x0C.toByte()
-        frame[2] = (seqCounter++ and 0xFF).toByte()
+        frame[2] = (seqCounter.getAndIncrement() and 0xFF).toByte()
         frame[3] = 0xFF.toByte()
         frame[4] = 0xFF.toByte()
         frame[5] = 0x05.toByte()
@@ -2154,7 +2151,6 @@ class BikeGattManager(
         reconnectJob?.cancel()
         reconnectJob = null
         stopTelephonyMonitoring()
-        lastMac = null
         retryCount = 0
         consecutiveFailedConnects = 0
         consecutiveRapidDisconnects = 0

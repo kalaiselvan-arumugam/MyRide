@@ -193,7 +193,9 @@ data class UserPreferences(
     val audioLeanAngleAlert: Boolean = true,
     val audioLeanThresholdDeg: Int = 40,
     val curveAheadAlert: Boolean = true,
-    val curveSensitivity: Int = 2
+    val curveSensitivity: Int = 2,
+    val curveAlertUseTts: Boolean = true,
+    val navigationVoiceEnabled: Boolean = true
 )
 
 class AppPreferences private constructor(context: Context) {
@@ -298,6 +300,8 @@ class AppPreferences private constructor(context: Context) {
         private const val KEY_AUDIO_LEAN_DEG = "audio_lean_threshold_deg"
         private const val KEY_CURVE_AHEAD_ALERT = "curve_ahead_alert"
         private const val KEY_CURVE_SENSITIVITY = "curve_sensitivity"
+        private const val KEY_CURVE_ALERT_USE_TTS = "curve_alert_use_tts"
+        private const val KEY_NAV_VOICE_ENABLED = "nav_voice_enabled"
 
         internal fun recentDestinationFromJson(obj: JSONObject): RecentDestination {
             return RecentDestination(
@@ -482,7 +486,9 @@ class AppPreferences private constructor(context: Context) {
             audioLeanAngleAlert = prefs.getBoolean(KEY_AUDIO_LEAN_ANGLE, true),
             audioLeanThresholdDeg = prefs.getInt(KEY_AUDIO_LEAN_DEG, 40),
             curveAheadAlert = prefs.getBoolean(KEY_CURVE_AHEAD_ALERT, true),
-            curveSensitivity = prefs.getInt(KEY_CURVE_SENSITIVITY, 2).coerceIn(1, 3)
+            curveSensitivity = prefs.getInt(KEY_CURVE_SENSITIVITY, 2).coerceIn(1, 3),
+            curveAlertUseTts = prefs.getBoolean(KEY_CURVE_ALERT_USE_TTS, true),
+            navigationVoiceEnabled = prefs.getBoolean(KEY_NAV_VOICE_ENABLED, true)
         )
     }
 
@@ -1133,6 +1139,16 @@ class AppPreferences private constructor(context: Context) {
         _userPreferences.value = _userPreferences.value.copy(curveSensitivity = clamped)
     }
 
+    fun setCurveAlertUseTts(useTts: Boolean) {
+        prefs.edit().putBoolean(KEY_CURVE_ALERT_USE_TTS, useTts).apply()
+        _userPreferences.value = _userPreferences.value.copy(curveAlertUseTts = useTts)
+    }
+
+    fun setNavigationVoiceEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_NAV_VOICE_ENABLED, enabled).apply()
+        _userPreferences.value = _userPreferences.value.copy(navigationVoiceEnabled = enabled)
+    }
+
     fun getCrashEmergencyContacts(): List<EmergencyContact> {
         val json = _userPreferences.value.crashEmergencyContacts
         return try {
@@ -1267,6 +1283,8 @@ class AppPreferences private constructor(context: Context) {
             put("audioLeanThresholdDeg", p.audioLeanThresholdDeg)
             put("curveAheadAlert", p.curveAheadAlert)
             put("curveSensitivity", p.curveSensitivity)
+            put("curveAlertUseTts", p.curveAlertUseTts)
+            put("navigationVoiceEnabled", p.navigationVoiceEnabled)
         }
     }
 
@@ -1458,6 +1476,8 @@ class AppPreferences private constructor(context: Context) {
         if (json.has("audioLeanThresholdDeg")) editor.putInt(KEY_AUDIO_LEAN_DEG, json.optInt("audioLeanThresholdDeg", 40))
         if (json.has("curveAheadAlert")) editor.putBoolean(KEY_CURVE_AHEAD_ALERT, json.optBoolean("curveAheadAlert", true))
         if (json.has("curveSensitivity")) editor.putInt(KEY_CURVE_SENSITIVITY, json.optInt("curveSensitivity", 2).coerceIn(1, 3))
+        if (json.has("curveAlertUseTts")) editor.putBoolean(KEY_CURVE_ALERT_USE_TTS, json.optBoolean("curveAlertUseTts", true))
+        if (json.has("navigationVoiceEnabled")) editor.putBoolean(KEY_NAV_VOICE_ENABLED, json.optBoolean("navigationVoiceEnabled", true))
 
         editor.apply()
 

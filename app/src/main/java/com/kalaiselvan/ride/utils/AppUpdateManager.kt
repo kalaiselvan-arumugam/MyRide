@@ -19,7 +19,8 @@ data class AppUpdateInfo(
     val releaseTitle: String,
     val releaseNotes: String,
     val downloadUrl: String,
-    val isNewer: Boolean
+    val isNewer: Boolean,
+    val expectedSha256: String? = null
 )
 
 object AppUpdateManager {
@@ -67,14 +68,16 @@ object AppUpdateManager {
             val targetAssetName = if (isDebuggable) "debug.apk" else "release.apk"
 
             var chosenDownloadUrl = ""
+            var chosenDigest: String? = null
             val assetsArray = json.optJSONArray("assets")
             if (assetsArray != null) {
                 for (i in 0 until assetsArray.length()) {
                     val asset = assetsArray.getJSONObject(i)
                     val name = asset.optString("name", "")
                     val downloadUrl = asset.optString("browser_download_url", "")
-                    if (name.endsWith(targetAssetName, ignoreCase = true)) {
+                    if (name.endsWith(targetAssetName, ignoreCase = true) && isAllowedDownloadUrl(downloadUrl)) {
                         chosenDownloadUrl = downloadUrl
+                        chosenDigest = parseSha256Digest(asset.optString("digest", ""))
                         break
                     }
                 }
@@ -83,8 +86,10 @@ object AppUpdateManager {
                     for (i in 0 until assetsArray.length()) {
                         val asset = assetsArray.getJSONObject(i)
                         val name = asset.optString("name", "")
-                        if (name.endsWith(".apk", ignoreCase = true)) {
-                            chosenDownloadUrl = asset.optString("browser_download_url", "")
+                        val downloadUrl = asset.optString("browser_download_url", "")
+                        if (name.endsWith(".apk", ignoreCase = true) && isAllowedDownloadUrl(downloadUrl)) {
+                            chosenDownloadUrl = downloadUrl
+                            chosenDigest = parseSha256Digest(asset.optString("digest", ""))
                             break
                         }
                     }
@@ -100,7 +105,8 @@ object AppUpdateManager {
                     releaseTitle = releaseTitle,
                     releaseNotes = releaseBody,
                     downloadUrl = chosenDownloadUrl,
-                    isNewer = true
+                    isNewer = true,
+                    expectedSha256 = chosenDigest
                 )
                 Result.success(info)
             } else {
@@ -130,6 +136,74 @@ object AppUpdateManager {
         return false
     }
 
+    internal fun isAllowedDownloadUrl(url: String): Boolean {
+        val parsed = try {
+            java.net.URI(url.trim())
+        } catch (_: Exception) {
+            return false
+        }
+        if (!parsed.scheme.equals("https", ignoreCase = true)) return false
+        val host = parsed.host?.lowercase() ?: return false
+        return host == "github.com" ||
+            host.endsWith(".github.com") ||
+            host == "githubusercontent.com" ||
+            host.endsWith(".githubusercontent.com")
+    }
+
+    internal fun parseSha256Digest(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = raw.trim().removePrefix("sha256:").lowercase()
+        return if (cleaned.length == 64 && cleaned.all { it in '0'..'9' || it in 'a'..'f' }) cleaned else null
+    }
+
+    internal fun computeFileSha256(file: java.io.File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(8192)
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                digest.update(buf, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifyApkMatchesInstalledSigner(context: Context, apkFile: java.io.File): Boolean {
+        return try {
+            val pm = context.packageManager
+            val flags = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                android.content.pm.PackageManager.GET_SIGNATURES
+            }
+            val installedInfo = pm.getPackageInfo(context.packageName, flags)
+            val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags) ?: return false
+            if (archiveInfo.packageName != context.packageName) return false
+
+            val installedHashes = extractSignerHashes(installedInfo)
+            val archiveHashes = extractSignerHashes(archiveInfo)
+            installedHashes.isNotEmpty() && installedHashes == archiveHashes
+        } catch (e: Exception) {
+            Log.e(TAG, "Signer verification failed: ${e.message}")
+            false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractSignerHashes(info: android.content.pm.PackageInfo): Set<String> {
+        val sigs = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            info.signingInfo?.apkContentsSigners
+        } else {
+            info.signatures
+        } ?: return emptySet()
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        return sigs.map { sig ->
+            md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
+    }
+
     /**
      * Downloads the release APK into app cache/updates with progress callbacks (0..100).
      */
@@ -137,9 +211,13 @@ object AppUpdateManager {
         context: Context,
         downloadUrl: String,
         versionName: String,
+        expectedSha256: String? = null,
         onProgress: (Int) -> Unit
     ): Result<java.io.File> = withContext(Dispatchers.IO) {
         try {
+            if (!isAllowedDownloadUrl(downloadUrl)) {
+                return@withContext Result.failure(SecurityException("Untrusted update URL"))
+            }
             val updatesDir = java.io.File(context.cacheDir, "updates").apply { mkdirs() }
             updatesDir.listFiles()?.forEach { it.delete() }
             val outFile = java.io.File(updatesDir, "MyRide-v$versionName.apk")
@@ -179,8 +257,22 @@ object AppUpdateManager {
                 }
             }
             conn.disconnect()
+
+            if (!expectedSha256.isNullOrBlank()) {
+                val actualSha256 = computeFileSha256(outFile)
+                if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
+                    outFile.delete()
+                    return@withContext Result.failure(SecurityException("APK SHA-256 mismatch"))
+                }
+            }
+
+            if (!verifyApkMatchesInstalledSigner(context, outFile)) {
+                outFile.delete()
+                return@withContext Result.failure(SecurityException("APK signing certificate mismatch"))
+            }
+
             withContext(Dispatchers.Main) { onProgress(100) }
-            LogStore.logEvent("Update: Downloaded MyRide v$versionName (${outFile.length()} bytes)")
+            LogStore.logEvent("Update: Downloaded & verified MyRide v$versionName (${outFile.length()} bytes)")
             Result.success(outFile)
         } catch (e: Exception) {
             Log.e(TAG, "In-app APK download failed: ${e.message}")
@@ -193,6 +285,11 @@ object AppUpdateManager {
      */
     fun installDownloadedApk(context: Context, apkFile: java.io.File) {
         try {
+            if (!verifyApkMatchesInstalledSigner(context, apkFile)) {
+                LogStore.logEvent("Update: Blocked install — APK signer mismatch")
+                apkFile.delete()
+                return
+            }
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
                 !context.packageManager.canRequestPackageInstalls()
             ) {
@@ -225,6 +322,10 @@ object AppUpdateManager {
      */
     fun downloadAndInstall(context: Context, downloadUrl: String, versionName: String) {
         try {
+            if (!isAllowedDownloadUrl(downloadUrl)) {
+                LogStore.logEvent("Update: Blocked untrusted browser download URL")
+                return
+            }
             val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }

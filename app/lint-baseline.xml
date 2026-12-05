@@ -1,0 +1,2363 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<issues format="6" by="lint 9.0.1" type="baseline" client="gradle" dependencies="false" name="AGP (9.0.1)" variant="all" version="9.0.1">
+
+    <issue
+        id="MissingPermission"
+        message="Call requires permission which may be rejected by user: code should explicitly check to see if permission is available (with `checkPermission`) or explicitly handle a potential `SecurityException`"
+        errorLine1="            try { lm.getLastKnownLocation(LocationManager.FUSED_PROVIDER)?.let { candidates.add(it) } } catch (_: Exception) {}"
+        errorLine2="                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/navigation/OlaNavEngine.kt"
+            line="466"
+            column="19"/>
+    </issue>
+
+    <issue
+        id="MissingPermission"
+        message="Call requires permission which may be rejected by user: code should explicitly check to see if permission is available (with `checkPermission`) or explicitly handle a potential `SecurityException`"
+        errorLine1="        try { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { candidates.add(it) } } catch (_: Exception) {}"
+        errorLine2="              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/navigation/OlaNavEngine.kt"
+            line="468"
+            column="15"/>
+    </issue>
+
+    <issue
+        id="MissingPermission"
+        message="Call requires permission which may be rejected by user: code should explicitly check to see if permission is available (with `checkPermission`) or explicitly handle a potential `SecurityException`"
+        errorLine1="            try { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)?.let { candidates.add(it) } } catch (_: Exception) {}"
+        errorLine2="                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/navigation/OlaNavEngine.kt"
+            line="470"
+            column="19"/>
+    </issue>
+
+    <issue
+        id="DefaultLocale"
+        message="Implicitly using the default locale is a common source of bugs: Use `String.format(Locale, ...)` instead"
+        errorLine1="                            RideMetric(&quot;DIST&quot;, String.format(&quot;%.1f km&quot;, s.distanceKm))"
+        errorLine2="                                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/internal/java/com/kalaiselvan/ride/ui/screens/DevScreen.kt"
+            line="686"
+            column="48"/>
+    </issue>
+
+    <issue
+        id="DefaultLocale"
+        message="Implicitly using the default locale is a common source of bugs: Use `String.format(Locale, ...)` instead"
+        errorLine1="                            RideMetric(&quot;AVG FUEL&quot;, String.format(&quot;%.1f&quot;, s.avgFuelMileage))"
+        errorLine2="                                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/internal/java/com/kalaiselvan/ride/ui/screens/DevScreen.kt"
+            line="690"
+            column="52"/>
+    </issue>
+
+    <issue
+        id="DefaultLocale"
+        message="Implicitly using the default locale is a common source of bugs: Use `String.format(Locale, ...)` instead"
+        errorLine1="            LogStore.logEvent(&quot;🏍️ Ride session completed: ${String.format(&quot;%.2f&quot;, finalDist)} km in ${durationSec}s&quot;)"
+        errorLine2="                                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/telemetry/TelemetryEngine.kt"
+            line="617"
+            column="62"/>
+    </issue>
+
+    <issue
+        id="DefaultLocale"
+        message="Implicitly using the default locale is a common source of bugs: Use `String.format(Locale, ...)` instead"
+        errorLine1="            LogStore.logEvent(&quot;Bike disconnected without ride movement (${String.format(&quot;%.2f&quot;, finalDist)} km) - discarded stationary session to preserve previous ride records&quot;)"
+        errorLine2="                                                                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/telemetry/TelemetryEngine.kt"
+            line="620"
+            column="75"/>
+    </issue>
+
+    <issue
+        id="InlinedApi"
+        message="Field requires API level 31 (current min is 24): `android.app.Notification#CATEGORY_MISSED_CALL`"
+        errorLine1="        val isMissedCall = Notification.CATEGORY_MISSED_CALL == cat"
+        errorLine2="                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/notifications/BikeNotificationListenerService.kt"
+            line="274"
+            column="28"/>
+    </issue>
+
+    <issue
+        id="InlinedApi"
+        message="Field requires API level 28 (current min is 24): `android.app.Notification#CATEGORY_NAVIGATION`"
+        errorLine1="        val isNavCategory = Notification.CATEGORY_NAVIGATION == notif.category || &quot;transport&quot; == notif.category"
+        errorLine2="                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/notifications/BikeNotificationListenerService.kt"
+            line="330"
+            column="29"/>
+    </issue>
+
+    <issue
+        id="InlinedApi"
+        message="Field requires API level 26 (current min is 24): `android.bluetooth.le.BluetoothLeScanner#EXTRA_LIST_SCAN_RESULT`"
+        errorLine1="                val results = IntentCompat.getParcelableArrayListExtra(intent, BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT, ScanResult::class.java)"
+        errorLine2="                                                                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BluetoothStateReceiver.kt"
+            line="45"
+            column="80"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 26 (current min is 24): `android.os.VibrationEffect#createWaveform`"
+        errorLine1="            val effect = VibrationEffect.createWaveform(pattern, -1)"
+        errorLine2="                                         ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/audio/AudioAlertManager.kt"
+            line="700"
+            column="42"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 26 (current min is 24): `android.os.Vibrator#vibrate`"
+        errorLine1="                v?.vibrate(effect)"
+        errorLine2="                   ~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/audio/AudioAlertManager.kt"
+            line="706"
+            column="20"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 26 (current min is 24): `android.bluetooth.le.BluetoothLeScanner#startScan`"
+        errorLine1="            scanner.startScan(filters, settings, pendingIntent)"
+        errorLine2="                    ~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BackgroundBleScanner.kt"
+            line="163"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 26 (current min is 24): `android.bluetooth.le.BluetoothLeScanner#stopScan`"
+        errorLine1="            scanner.stopScan(pendingIntent)"
+        errorLine2="                    ~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BackgroundBleScanner.kt"
+            line="177"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 26 (current min is 24): `android.app.Notification.Builder()`"
+        errorLine1="                    val notif = Notification.Builder(this, channelId)"
+        errorLine2="                                             ~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/notifications/BikeNotificationListenerService.kt"
+            line="424"
+            column="46"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 36 (current min is 31): `android.companion.DevicePresenceEvent#getEvent`"
+        errorLine1="        val eventType = event.event"
+        errorLine2="                              ~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BikePresenceService.kt"
+            line="31"
+            column="31"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 33 (current min is 31): `android.companion.AssociationInfo#getDeviceMacAddress`"
+        errorLine1="        LogStore.logEvent(&quot;CompanionDeviceService: onDeviceAppeared (${associationInfo.deviceMacAddress})&quot;)"
+        errorLine2="                                                                                       ~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BikePresenceService.kt"
+            line="46"
+            column="88"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 33 (current min is 31): `android.companion.AssociationInfo#getDeviceMacAddress`"
+        errorLine1="        LogStore.logEvent(&quot;CompanionDeviceService: onDeviceDisappeared (${associationInfo.deviceMacAddress})&quot;)"
+        errorLine2="                                                                                          ~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BikePresenceService.kt"
+            line="52"
+            column="91"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 33 (current min is 31): `android.companion.CompanionDeviceManager#getMyAssociations`"
+        errorLine1="                cdm(context)?.myAssociations?.firstOrNull()"
+        errorLine2="                              ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BikePresenceService.kt"
+            line="81"
+            column="31"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 33 (current min is 31): `android.companion.CompanionDeviceManager#associate`"
+        errorLine1="            manager.associate(reqBuilder.build(), activity.mainExecutor, object : CompanionDeviceManager.Callback() {"
+        errorLine2="                    ~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BikePresenceService.kt"
+            line="111"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 33 (current min is 31): `android.companion.AssociationInfo#getDeviceMacAddress`"
+        errorLine1="                    LogStore.logEvent(&quot;Companion association created: ${associationInfo.displayName} (${associationInfo.deviceMacAddress})&quot;)"
+        errorLine2="                                                                                                                        ~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BikePresenceService.kt"
+            line="121"
+            column="121"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 33 (current min is 31): `android.companion.AssociationInfo#getDisplayName`"
+        errorLine1="                    LogStore.logEvent(&quot;Companion association created: ${associationInfo.displayName} (${associationInfo.deviceMacAddress})&quot;)"
+        errorLine2="                                                                                        ~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BikePresenceService.kt"
+            line="121"
+            column="89"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 33 (current min is 31): `android.companion.AssociationInfo#getDeviceMacAddress`"
+        errorLine1="                val mac = info.deviceMacAddress?.toString()?.uppercase()"
+        errorLine2="                               ~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BikePresenceService.kt"
+            line="135"
+            column="32"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 36 (current min is 34): `android.companion.CompanionDeviceManager#startObservingDevicePresence`"
+        errorLine1="                        manager.startObservingDevicePresence("
+        errorLine2="                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BikePresenceService.kt"
+            line="138"
+            column="33"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 36 (current min is 34): `android.companion.ObservingDevicePresenceRequest.Builder()`"
+        errorLine1="                            ObservingDevicePresenceRequest.Builder()"
+        errorLine2="                                                           ~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BikePresenceService.kt"
+            line="139"
+            column="60"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 36 (current min is 34): `android.companion.ObservingDevicePresenceRequest.Builder#setAssociationId`"
+        errorLine1="                                .setAssociationId(info.id)"
+        errorLine2="                                 ~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BikePresenceService.kt"
+            line="140"
+            column="34"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 36 (current min is 34): `android.companion.ObservingDevicePresenceRequest.Builder#build`"
+        errorLine1="                                .build()"
+        errorLine2="                                 ~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BikePresenceService.kt"
+            line="141"
+            column="34"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 33 (current min is 31): `android.companion.AssociationInfo#getId`"
+        errorLine1="                LogStore.logEvent(&quot;Companion presence observing started for $mac (id ${info.id})&quot;)"
+        errorLine2="                                                                                            ~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BikePresenceService.kt"
+            line="153"
+            column="93"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 33 (current min is 31): `android.companion.AssociationInfo#getId`"
+        errorLine1="                cdm(context)?.disassociate(info.id)"
+        errorLine2="                                                ~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BikePresenceService.kt"
+            line="162"
+            column="49"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 33 (current min is 31): `android.companion.CompanionDeviceManager#disassociate`"
+        errorLine1="                cdm(context)?.disassociate(info.id)"
+        errorLine2="                              ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BikePresenceService.kt"
+            line="162"
+            column="31"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 31 (current min is 24): `getAssociation`"
+        errorLine1="                                val association = BikePresenceService.getAssociation(context)"
+        errorLine2="                                                                      ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BluetoothStateReceiver.kt"
+            line="98"
+            column="71"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Field requires API level 31 (current min is 24): `Companion`"
+        errorLine1="                                val association = BikePresenceService.getAssociation(context)"
+        errorLine2="                                                  ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BluetoothStateReceiver.kt"
+            line="98"
+            column="51"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 31 (current min is 24): `observe`"
+        errorLine1="                                    BikePresenceService.observe(context, association)"
+        errorLine2="                                                        ~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BluetoothStateReceiver.kt"
+            line="100"
+            column="57"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Field requires API level 31 (current min is 24): `Companion`"
+        errorLine1="                                    BikePresenceService.observe(context, association)"
+        errorLine2="                                    ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BluetoothStateReceiver.kt"
+            line="100"
+            column="37"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 31 (current min is 24): `getAssociation`"
+        errorLine1="                val association = BikePresenceService.getAssociation(context)"
+        errorLine2="                                                      ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BluetoothStateReceiver.kt"
+            line="158"
+            column="55"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Field requires API level 31 (current min is 24): `Companion`"
+        errorLine1="                val association = BikePresenceService.getAssociation(context)"
+        errorLine2="                                  ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BluetoothStateReceiver.kt"
+            line="158"
+            column="35"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 31 (current min is 24): `observe`"
+        errorLine1="                    BikePresenceService.observe(context, association)"
+        errorLine2="                                        ~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BluetoothStateReceiver.kt"
+            line="160"
+            column="41"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Field requires API level 31 (current min is 24): `Companion`"
+        errorLine1="                    BikePresenceService.observe(context, association)"
+        errorLine2="                    ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BluetoothStateReceiver.kt"
+            line="160"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Field requires API level 31 (current min is 24): `Companion`"
+        errorLine1="        if (requestCode == com.kalaiselvan.ride.bluetooth.BikePresenceService.REQ_COMPANION_ASSOCIATE) {"
+        errorLine2="                                                          ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/MainActivity.kt"
+            line="134"
+            column="59"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 31 (current min is 24): `getAssociation`"
+        errorLine1="            val association = com.kalaiselvan.ride.bluetooth.BikePresenceService.getAssociation(this)"
+        errorLine2="                                                                                 ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/MainActivity.kt"
+            line="135"
+            column="82"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Field requires API level 31 (current min is 24): `Companion`"
+        errorLine1="            val association = com.kalaiselvan.ride.bluetooth.BikePresenceService.getAssociation(this)"
+        errorLine2="                                                             ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/MainActivity.kt"
+            line="135"
+            column="62"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 31 (current min is 24): `observe`"
+        errorLine1="                com.kalaiselvan.ride.bluetooth.BikePresenceService.observe(this, association)"
+        errorLine2="                                                                   ~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/MainActivity.kt"
+            line="137"
+            column="68"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Field requires API level 31 (current min is 24): `Companion`"
+        errorLine1="                com.kalaiselvan.ride.bluetooth.BikePresenceService.observe(this, association)"
+        errorLine2="                                               ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/MainActivity.kt"
+            line="137"
+            column="48"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 33 (current min is 24): `android.companion.AssociationInfo#getDeviceMacAddress`"
+        errorLine1="                LogStore.logEvent(&quot;Companion association confirmed onActivityResult: ${association.deviceMacAddress}&quot;)"
+        errorLine2="                                                                                                   ~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/MainActivity.kt"
+            line="138"
+            column="100"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 31 (current min is 24): `getAssociation`"
+        errorLine1="        com.kalaiselvan.ride.bluetooth.BikePresenceService.getAssociation(applicationContext)?.let { assoc ->"
+        errorLine2="                                                           ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/MainActivity.kt"
+            line="147"
+            column="60"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Field requires API level 31 (current min is 24): `Companion`"
+        errorLine1="        com.kalaiselvan.ride.bluetooth.BikePresenceService.getAssociation(applicationContext)?.let { assoc ->"
+        errorLine2="                                       ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/MainActivity.kt"
+            line="147"
+            column="40"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 31 (current min is 24): `observe`"
+        errorLine1="            com.kalaiselvan.ride.bluetooth.BikePresenceService.observe(applicationContext, assoc)"
+        errorLine2="                                                               ~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/MainActivity.kt"
+            line="148"
+            column="64"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Field requires API level 31 (current min is 24): `Companion`"
+        errorLine1="            com.kalaiselvan.ride.bluetooth.BikePresenceService.observe(applicationContext, assoc)"
+        errorLine2="                                           ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/MainActivity.kt"
+            line="148"
+            column="44"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 31 (current min is 24): `isAssociated`"
+        errorLine1="                val isCompanionLinked = remember { mutableStateOf(com.kalaiselvan.ride.bluetooth.BikePresenceService.isAssociated(context)) }"
+        errorLine2="                                                                                                                     ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/SettingsScreen.kt"
+            line="549"
+            column="118"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Field requires API level 31 (current min is 24): `Companion`"
+        errorLine1="                val isCompanionLinked = remember { mutableStateOf(com.kalaiselvan.ride.bluetooth.BikePresenceService.isAssociated(context)) }"
+        errorLine2="                                                                                                 ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/SettingsScreen.kt"
+            line="549"
+            column="98"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 31 (current min is 24): `associate`"
+        errorLine1="                                com.kalaiselvan.ride.bluetooth.BikePresenceService.associate(activity) {"
+        errorLine2="                                                                                   ~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/SettingsScreen.kt"
+            line="559"
+            column="84"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Field requires API level 31 (current min is 24): `Companion`"
+        errorLine1="                                com.kalaiselvan.ride.bluetooth.BikePresenceService.associate(activity) {"
+        errorLine2="                                                               ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/SettingsScreen.kt"
+            line="559"
+            column="64"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 31 (current min is 24): `disassociate`"
+        errorLine1="                                com.kalaiselvan.ride.bluetooth.BikePresenceService.disassociate(context)"
+        errorLine2="                                                                                   ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/SettingsScreen.kt"
+            line="564"
+            column="84"/>
+    </issue>
+
+    <issue
+        id="NewApi"
+        message="Field requires API level 31 (current min is 24): `Companion`"
+        errorLine1="                                com.kalaiselvan.ride.bluetooth.BikePresenceService.disassociate(context)"
+        errorLine2="                                                               ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/SettingsScreen.kt"
+            line="564"
+            column="64"/>
+    </issue>
+
+    <issue
+        id="OldTargetApi"
+        message="Not targeting the latest versions of Android; compatibility modes apply. Consider testing and updating this version. Consult the `android.os.Build.VERSION_CODES` javadoc for details."
+        errorLine1="        targetSdk = 36"
+        errorLine2="        ~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle.kts"
+            line="23"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="PropertyEscape"
+        message="Windows file separators (`\`) and drive letter separators (&apos;:&apos;) must be escaped (`\\`) in property files; use C\\:/Users/Kalaiselvan/AppData/Local/Android/Sdk\\r"
+        errorLine1="sdk.dir=C:/Users/Kalaiselvan/AppData/Local/Android/Sdk"
+        errorLine2="         ~">
+        <location
+            file="../local.properties"
+            line="1"
+            column="10"/>
+    </issue>
+
+    <issue
+        id="UnusedAttribute"
+        message="Attribute `showWhenLocked` is only used in API level 27 and higher (current min is 24)"
+        errorLine1="            android:showWhenLocked=&quot;true&quot;"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/AndroidManifest.xml"
+            line="77"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedAttribute"
+        message="Attribute `turnScreenOn` is only used in API level 27 and higher (current min is 24)"
+        errorLine1="            android:turnScreenOn=&quot;true&quot;"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/AndroidManifest.xml"
+            line="78"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedAttribute"
+        message="Attribute `shortcutId` is only used in API level 25 and higher (current min is 24)"
+        errorLine1="        android:shortcutId=&quot;connect_bike&quot;"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/xml/shortcuts.xml"
+            line="3"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UnusedAttribute"
+        message="Attribute `shortcutShortLabel` is only used in API level 25 and higher (current min is 24)"
+        errorLine1="        android:shortcutShortLabel=&quot;@string/shortcut_connect_short&quot;"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/xml/shortcuts.xml"
+            line="6"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UnusedAttribute"
+        message="Attribute `shortcutLongLabel` is only used in API level 25 and higher (current min is 24)"
+        errorLine1="        android:shortcutLongLabel=&quot;@string/shortcut_connect_long&quot;>"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/xml/shortcuts.xml"
+            line="7"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="BatteryLife"
+        message="Use of `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` violates the Play Store Content Policy regarding acceptable use cases, as described in https://developer.android.com/training/monitoring-device-state/doze-standby.html"
+        errorLine1="                                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {"
+        errorLine2="                                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/components/FirstLaunchDialog.kt"
+            line="365"
+            column="62"/>
+    </issue>
+
+    <issue
+        id="BatteryLife"
+        message="Use of `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` violates the Play Store Content Policy regarding acceptable use cases, as described in https://developer.android.com/training/monitoring-device-state/doze-standby.html"
+        errorLine1="                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {"
+        errorLine2="                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/MainActivity.kt"
+            line="228"
+            column="46"/>
+    </issue>
+
+    <issue
+        id="BatteryLife"
+        message="Use of `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` violates the Play Store Content Policy regarding acceptable use cases, as described in https://developer.android.com/training/monitoring-device-state/doze-standby.html"
+        errorLine1="                        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {"
+        errorLine2="                                                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/SettingsScreen.kt"
+            line="515"
+            column="54"/>
+    </issue>
+
+    <issue
+        id="HighSamplingRate"
+        message="Most apps don&apos;t need access to high sensor sampling rate."
+        errorLine1="    &lt;uses-permission android:name=&quot;android.permission.HIGH_SAMPLING_RATE_SENSORS&quot; />"
+        errorLine2="                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/AndroidManifest.xml"
+            line="36"
+            column="36"/>
+    </issue>
+
+    <issue
+        id="RedundantLabel"
+        message="Redundant label can be removed"
+        errorLine1="            android:label=&quot;@string/app_name&quot;"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/AndroidManifest.xml"
+            line="76"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="AndroidGradlePluginVersion"
+        message="A newer version of com.android.application than 9.0.1 is available: 9.5.3"
+        errorLine1="androidGradlePlugin = &quot;9.0.1&quot;"
+        errorLine2="                      ~~~~~~~">
+        <location
+            file="../gradle/libs.versions.toml"
+            line="2"
+            column="23"/>
+    </issue>
+
+    <issue
+        id="GradleDependency"
+        message="A newer version of androidx.core:core-ktx than 1.18.0 is available: 1.19.1"
+        errorLine1="androidxCore = &quot;1.18.0&quot;"
+        errorLine2="               ~~~~~~~~">
+        <location
+            file="../gradle/libs.versions.toml"
+            line="3"
+            column="16"/>
+    </issue>
+
+    <issue
+        id="GradleDependency"
+        message="A newer version of androidx.lifecycle:lifecycle-runtime-compose than 2.10.0 is available: 2.11.1"
+        errorLine1="androidxLifecycle = &quot;2.10.0&quot;"
+        errorLine2="                    ~~~~~~~~">
+        <location
+            file="../gradle/libs.versions.toml"
+            line="4"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="GradleDependency"
+        message="A newer version of androidx.lifecycle:lifecycle-runtime-ktx than 2.10.0 is available: 2.11.1"
+        errorLine1="androidxLifecycle = &quot;2.10.0&quot;"
+        errorLine2="                    ~~~~~~~~">
+        <location
+            file="../gradle/libs.versions.toml"
+            line="4"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="GradleDependency"
+        message="A newer version of androidx.lifecycle:lifecycle-viewmodel-compose than 2.10.0 is available: 2.11.1"
+        errorLine1="androidxLifecycle = &quot;2.10.0&quot;"
+        errorLine2="                    ~~~~~~~~">
+        <location
+            file="../gradle/libs.versions.toml"
+            line="4"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="GradleDependency"
+        message="A newer version of androidx.compose:compose-bom than 2026.03.01 is available: 2026.12.00"
+        errorLine1="androidxComposeBom = &quot;2026.03.01&quot;"
+        errorLine2="                     ~~~~~~~~~~~~">
+        <location
+            file="../gradle/libs.versions.toml"
+            line="6"
+            column="22"/>
+    </issue>
+
+    <issue
+        id="GradleDependency"
+        message="A newer version of androidx.documentfile:documentfile than 1.0.1 is available: 1.1.0"
+        errorLine1="androidxDocumentFile = &quot;1.0.1&quot;"
+        errorLine2="                       ~~~~~~~">
+        <location
+            file="../gradle/libs.versions.toml"
+            line="11"
+            column="24"/>
+    </issue>
+
+    <issue
+        id="LockedOrientationActivity"
+        message="Expecting `android:screenOrientation=&quot;unspecified&quot;` or `&quot;fullSensor&quot;` for this activity so the user can use the application in any orientation and provide a great experience on Chrome OS devices"
+        errorLine1="            android:screenOrientation=&quot;portrait&quot;"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/AndroidManifest.xml"
+            line="73"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="NewerVersionAvailable"
+        message="A newer version of org.json:json than 20240303 is available: 20260814"
+        errorLine1="  testImplementation(&quot;org.json:json:20240303&quot;)"
+        errorLine2="                     ~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle.kts"
+            line="179"
+            column="22"/>
+    </issue>
+
+    <issue
+        id="NewerVersionAvailable"
+        message="A newer version of org.jetbrains.kotlinx:kotlinx-coroutines-test than 1.10.2 is available: 1.11.0"
+        errorLine1="coroutines = &quot;1.10.2&quot;"
+        errorLine2="             ~~~~~~~~">
+        <location
+            file="../gradle/libs.versions.toml"
+            line="12"
+            column="14"/>
+    </issue>
+
+    <issue
+        id="NewerVersionAvailable"
+        message="A newer version of org.jetbrains.kotlin.plugin.compose than 2.3.20 is available: 2.5.0"
+        errorLine1="kotlin = &quot;2.3.20&quot;"
+        errorLine2="         ~~~~~~~~">
+        <location
+            file="../gradle/libs.versions.toml"
+            line="14"
+            column="10"/>
+    </issue>
+
+    <issue
+        id="SourceLockedOrientationActivity"
+        message="You should not lock orientation of your activities, so that you can support a good user experience for any device or orientation"
+        errorLine1="            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/main/MainAppScreen.kt"
+            line="200"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="    modifier: Modifier = Modifier"
+        errorLine2="    ~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/components/BottomNav.kt"
+            line="51"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="    modifier: Modifier = Modifier"
+        errorLine2="    ~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/DashScreen.kt"
+            line="116"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="    modifier: Modifier = Modifier"
+        errorLine2="    ~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/DashScreen.kt"
+            line="470"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="    modifier: Modifier = Modifier"
+        errorLine2="    ~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/components/GearRow.kt"
+            line="36"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="    modifier: Modifier = Modifier"
+        errorLine2="    ~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/MapScreen.kt"
+            line="1361"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="    modifier: Modifier = Modifier"
+        errorLine2="    ~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/MapScreen.kt"
+            line="1708"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="    modifier: Modifier = Modifier"
+        errorLine2="    ~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/MapScreen.kt"
+            line="1909"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="    modifier: Modifier = Modifier"
+        errorLine2="    ~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/components/RideMapView.kt"
+            line="39"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="    modifier: Modifier = Modifier"
+        errorLine2="    ~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/components/SensorsAndMetrics.kt"
+            line="39"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="    modifier: Modifier = Modifier"
+        errorLine2="    ~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/components/SensorsAndMetrics.kt"
+            line="136"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="    modifier: Modifier = Modifier,"
+        errorLine2="    ~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/components/VisualMapView.kt"
+            line="45"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="DiscouragedApi"
+        message="Fixed screen orientations will be ignored in most cases, starting from Android 16. Android is moving toward a model where apps are expected to adapt to various orientations, display sizes, and aspect ratios."
+        errorLine1="            android:screenOrientation=&quot;portrait&quot;"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/AndroidManifest.xml"
+            line="73"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="PermissionImpliesUnsupportedChromeOsHardware"
+        message="Permission exists without corresponding hardware `&lt;uses-feature android:name=&quot;android.hardware.telephony&quot; required=&quot;false&quot;>` tag"
+        errorLine1="    &lt;uses-permission android:name=&quot;android.permission.SEND_SMS&quot; />"
+        errorLine2="     ~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/AndroidManifest.xml"
+            line="37"
+            column="6"/>
+    </issue>
+
+    <issue
+        id="HardwareIds"
+        message="Using `getLine1Number` to get device identifiers is not recommended"
+        errorLine1="                        num = subTm?.line1Number ?: &quot;&quot;"
+        errorLine2="                              ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/crash/EmergencySmsManager.kt"
+            line="55"
+            column="31"/>
+    </issue>
+
+    <issue
+        id="StaticFieldLeak"
+        message="Do not place Android context classes in static fields (static reference to `BikeGattManager` which has field `context` pointing to `Context`); this is a memory leak"
+        errorLine1="        var instance: BikeGattManager? = null"
+        errorLine2="        ^">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/bluetooth/BikeGattManager.kt"
+            line="178"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="StaticFieldLeak"
+        message="Do not place Android context classes in static fields (static reference to `CrashDetector` which has field `context` pointing to `Context`); this is a memory leak"
+        errorLine1="    private var detector: CrashDetector? = null"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/crash/CrashAlertManager.kt"
+            line="51"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="StaticFieldLeak"
+        message="Do not place Android context classes in static fields (static reference to `MaintenanceStore` which has field `context` pointing to `Context`); this is a memory leak"
+        errorLine1="        @Volatile"
+        errorLine2="        ^">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/maintenance/MaintenanceStore.kt"
+            line="177"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="StaticFieldLeak"
+        message="Do not place Android context classes in static fields (static reference to `TelemetryEngine` which has field `context` pointing to `Context`); this is a memory leak"
+        errorLine1="        @Volatile"
+        errorLine2="        ^">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/telemetry/TelemetryEngine.kt"
+            line="34"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UnnecessaryArrayInit"
+        message="This initialization lambda (`{ 0 }`) is unnecessary and is less efficient"
+        errorLine1="        if (polyline.size &lt; 2) return IntArray(steps.size) { 0 }"
+        errorLine2="                                                           ~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/navigation/OlaNavEngine.kt"
+            line="1356"
+            column="60"/>
+    </issue>
+
+    <issue
+        id="VectorPath"
+        message="Very long vector path (4694 characters), which is bad for performance. Considering reducing precision, removing minor details or rasterizing vector."
+        errorLine1="        android:pathData=&quot;M104,101L101,104L100,104L83,121L79,126L76,130L73,134L66,145L59,158L56,165L59,167L62,169L68,172L78,177L83,179L88,181L100,185L107,187L111,188L115,189L124,191L135,193L142,194L156,196L167,197L187,198L187,201L184,209L183,216L183,225L184,232L185,236L186,240L188,244L192,252L194,255L197,259L201,264L215,278L220,282L225,286L229,289L236,294L239,296L254,305L274,315L283,319L288,321L293,323L304,327L310,329L319,332L340,338L356,342L369,345L389,349L401,351L419,354L432,356L439,357L446,358L454,359L462,360L471,360L480,361L482,364L480,372L478,374L468,373L460,372L452,371L439,369L433,368L427,367L416,365L406,363L391,360L382,358L373,356L352,351L333,346L312,340L303,337L288,332L280,329L275,327L268,324L260,320L246,313L239,309L234,306L222,298L218,295L213,291L208,287L189,268L186,264L180,255L176,247L173,238L172,234L171,228L171,211L164,211L163,210L155,210L148,209L141,208L130,206L116,203L112,202L105,200L98,198L89,195L84,193L77,190L63,183L58,180L52,176L51,178L50,181L48,187L45,199L44,204L43,209L42,216L41,224L41,262L42,270L43,277L44,283L46,294L48,302L54,326L55,329L56,332L57,334L59,335L62,336L69,337L80,341L91,343L109,348L130,354L154,361L170,366L183,370L186,372L222,383L242,390L253,394L277,403L287,407L302,413L309,416L316,419L329,425L345,433L379,450L394,459L409,467L421,473L423,473L428,469L439,458L445,451L449,446L452,442L460,430L463,425L467,418L470,412L475,402L478,395L481,387L482,384L483,381L485,374L486,370L487,366L488,360L488,352L481,352L480,351L471,351L456,349L443,347L425,344L414,342L404,340L389,337L380,335L368,332L348,327L341,325L331,322L310,315L302,312L297,310L292,308L283,304L263,294L256,290L251,287L246,284L234,276L230,273L225,269L217,262L213,258L213,257L208,252L205,248L203,244L200,238L199,235L198,232L197,225L197,219L198,212L199,208L201,203L204,197L206,194L209,190L215,184L220,180L223,178L229,175L234,173L238,172L242,171L249,170L262,170L272,171L278,172L283,173L288,174L297,176L316,182L324,184L336,187L345,189L350,189L355,191L366,193L372,194L378,194L384,196L391,196L398,198L413,200L421,201L429,202L438,202L448,203L452,205L453,207L452,212L444,212L429,211L420,210L405,208L398,207L391,206L378,204L360,201L349,199L338,197L307,191L302,189L286,186L280,185L274,184L266,183L248,183L243,184L239,185L236,186L230,189L227,191L224,193L219,198L217,201L215,204L214,206L213,208L212,211L211,214L210,222L210,224L211,231L212,234L213,237L214,239L215,241L217,244L219,247L223,252L229,258L235,263L240,267L247,272L258,279L263,282L270,286L280,291L298,300L305,303L312,306L317,308L322,310L330,313L351,320L361,323L368,325L392,331L401,333L406,334L411,334L416,336L427,338L433,339L439,340L460,343L469,344L477,344L477,342L475,336L472,322L472,317L470,308L466,290L463,278L458,258L452,237L448,224L444,217L458,216L458,214L457,213L456,206L454,200L452,196L442,195L432,195L423,194L414,193L407,192L400,191L394,190L383,188L374,186L358,182L351,180L344,178L334,175L321,170L308,166L301,164L294,162L290,161L286,160L281,159L276,158L269,157L256,156L249,156L236,157L230,158L224,159L216,161L204,164L191,168L172,175L169,173L171,170L176,164L181,156L193,140L197,135L202,130L202,129L205,126L198,126L197,125L189,125L181,124L175,123L169,122L154,119L142,116L132,113L123,110L118,108L113,106Z M402,213L410,212L418,213L426,214L432,216L433,218L437,231L440,242L444,257L447,270L449,279L450,284L451,289L453,300L454,306L455,312L456,319L457,326L456,335L449,335L442,334L437,333L435,331L434,328L432,320L427,297L423,282L420,271L416,257L410,236Z M248,193L258,193L262,194L265,195L267,196L270,198L278,206L280,209L281,211L282,214L283,218L283,227L282,231L279,237L277,240L271,246L268,248L266,249L264,250L261,251L257,252L248,252L243,251L235,247L227,239L225,236L224,234L223,232L222,228L222,218L223,214L226,208L228,205L233,200L237,197L239,196L241,195L244,194Z M249,204L246,205L244,206L242,207L237,212L236,214L235,216L234,219L234,227L235,230L236,232L238,235L240,237L243,239L245,240L248,241L258,241L261,240L263,239L266,237L268,235L270,232L271,230L272,227L272,217L269,211L265,207L263,206L261,205L258,204Z M236,51L225,52L217,53L211,54L206,55L197,57L193,58L189,59L182,61L176,63L167,66L162,68L157,70L150,73L132,82L125,86L116,92L113,94L117,95L118,96L121,97L131,100L147,104L160,107L165,108L170,109L181,111L187,112L193,113L200,114L207,115L214,115L222,116L228,118L223,123L213,135L201,150L198,154L197,156L199,155L202,153L207,151L210,150L213,149L217,148L221,147L226,146L231,145L239,144L265,144L274,145L280,146L285,147L297,150L304,152L311,154L324,158L337,163L347,166L354,168L361,170L369,172L381,175L391,177L406,180L419,182L426,183L434,184L442,184L443,185L448,185L447,183L445,177L443,172L439,163L438,161L437,159L431,148L426,140L424,137L419,130L416,126L411,120L390,99L385,95L380,91L373,86L365,81L358,77L352,74L342,69L335,66L327,63L318,60L311,58L307,57L303,56L298,55L293,54L287,53L280,52L269,51Z&quot; />"
+        errorLine2="                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/drawable/ic_qs_bike.xml"
+            line="9"
+            column="27"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableFloatStateOf` instead of `mutableStateOf`"
+        errorLine1="                var totalDragX by remember { mutableStateOf(0f) }"
+        errorLine2="                                             ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/DashScreen.kt"
+            line="280"
+            column="46"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableFloatStateOf` instead of `mutableStateOf`"
+        errorLine1="                    var totalDragX by remember { mutableStateOf(0f) }"
+        errorLine2="                                                 ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/DashScreen.kt"
+            line="628"
+            column="50"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var updateDownloadProgress by remember { mutableStateOf(0) }"
+        errorLine2="                                             ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/main/MainAppScreen.kt"
+            line="252"
+            column="46"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
+        errorLine1="    var serviceDateMs by remember { mutableStateOf(initialRecord?.serviceDateMs ?: System.currentTimeMillis()) }"
+        errorLine2="                                    ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/MaintenanceScreen.kt"
+            line="547"
+            column="37"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
+        errorLine1="        mutableStateOf("
+        errorLine2="        ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/MaintenanceScreen.kt"
+            line="574"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var currentIndex by remember { mutableStateOf(0) }"
+        errorLine2="                                   ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/MaintenanceScreen.kt"
+            line="1194"
+            column="36"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableFloatStateOf` instead of `mutableStateOf`"
+        errorLine1="    var mapBearing by remember { mutableStateOf(0f) }"
+        errorLine2="                                 ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/MapScreen.kt"
+            line="117"
+            column="34"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
+        errorLine1="    var resetNorthTrigger by remember { mutableStateOf(0L) }"
+        errorLine2="                                        ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/MapScreen.kt"
+            line="119"
+            column="41"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
+        errorLine1="    var recenterTrigger by remember { mutableStateOf(0L) }"
+        errorLine2="                                      ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/MapScreen.kt"
+            line="131"
+            column="39"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.mipmap.ic_launcher_blue` appears to be unused">
+        <location
+            file="src/main/res/mipmap-hdpi/ic_launcher_blue.png"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.mipmap.ic_launcher_blue_foreground` appears to be unused">
+        <location
+            file="src/main/res/mipmap-hdpi/ic_launcher_blue_foreground.png"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.mipmap.ic_launcher_blue_round` appears to be unused">
+        <location
+            file="src/main/res/mipmap-hdpi/ic_launcher_blue_round.png"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.mipmap.ic_launcher_gray` appears to be unused">
+        <location
+            file="src/main/res/mipmap-hdpi/ic_launcher_gray.png"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.mipmap.ic_launcher_gray_foreground` appears to be unused">
+        <location
+            file="src/main/res/mipmap-hdpi/ic_launcher_gray_foreground.png"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.mipmap.ic_launcher_gray_round` appears to be unused">
+        <location
+            file="src/main/res/mipmap-hdpi/ic_launcher_gray_round.png"/>
+    </issue>
+
+    <issue
+        id="UseOfNonLambdaOffsetOverload"
+        message="State backed values should use the lambda overload of Modifier.offset"
+        errorLine1="                .offset(x = thumbOffset)"
+        errorLine2="                 ~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/components/NeumorphicSwitch.kt"
+            line="59"
+            column="18"/>
+    </issue>
+
+    <issue
+        id="UseOfNonLambdaOffsetOverload"
+        message="State backed values should use the lambda overload of Modifier.offset"
+        errorLine1="                .offset(x = thumbOffset)"
+        errorLine2="                 ~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/SettingsScreen.kt"
+            line="4095"
+            column="18"/>
+    </issue>
+
+    <issue
+        id="MonochromeLauncherIcon"
+        message="The application adaptive icon is missing a monochrome tag"
+        errorLine1="&lt;adaptive-icon xmlns:android=&quot;http://schemas.android.com/apk/res/android&quot;>"
+        errorLine2="^">
+        <location
+            file="src/main/res/mipmap-anydpi-v26/ic_launcher.xml"
+            line="2"
+            column="1"/>
+    </issue>
+
+    <issue
+        id="MonochromeLauncherIcon"
+        message="The application adaptive roundIcon is missing a monochrome tag"
+        errorLine1="&lt;adaptive-icon xmlns:android=&quot;http://schemas.android.com/apk/res/android&quot;>"
+        errorLine2="^">
+        <location
+            file="src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml"
+            line="2"
+            column="1"/>
+    </issue>
+
+    <issue
+        id="IconLocation"
+        message="Found bitmap drawable `res/drawable/ic_helmet_safety.png` in densityless folder">
+        <location
+            file="src/main/res/drawable/ic_helmet_safety.png"/>
+    </issue>
+
+    <issue
+        id="IconDuplicates"
+        message="The following unrelated icon files have identical contents: ic_launcher.png, ic_launcher_blue.png, ic_launcher_gray.png">
+        <location
+            file="src/main/res/mipmap-hdpi/ic_launcher_gray.png"/>
+        <location
+            file="src/main/res/mipmap-hdpi/ic_launcher_blue.png"/>
+        <location
+            file="src/main/res/mipmap-hdpi/ic_launcher.png"/>
+    </issue>
+
+    <issue
+        id="IconDuplicates"
+        message="The following unrelated icon files have identical contents: ic_launcher.png, ic_launcher_blue.png, ic_launcher_gray.png">
+        <location
+            file="src/main/res/mipmap-mdpi/ic_launcher_gray.png"/>
+        <location
+            file="src/main/res/mipmap-mdpi/ic_launcher_blue.png"/>
+        <location
+            file="src/main/res/mipmap-mdpi/ic_launcher.png"/>
+    </issue>
+
+    <issue
+        id="IconDuplicates"
+        message="The following unrelated icon files have identical contents: ic_launcher.png, ic_launcher_blue.png, ic_launcher_gray.png">
+        <location
+            file="src/main/res/mipmap-xhdpi/ic_launcher_gray.png"/>
+        <location
+            file="src/main/res/mipmap-xhdpi/ic_launcher_blue.png"/>
+        <location
+            file="src/main/res/mipmap-xhdpi/ic_launcher.png"/>
+    </issue>
+
+    <issue
+        id="IconDuplicates"
+        message="The following unrelated icon files have identical contents: ic_launcher.png, ic_launcher_blue.png, ic_launcher_gray.png">
+        <location
+            file="src/main/res/mipmap-xxhdpi/ic_launcher_gray.png"/>
+        <location
+            file="src/main/res/mipmap-xxhdpi/ic_launcher_blue.png"/>
+        <location
+            file="src/main/res/mipmap-xxhdpi/ic_launcher.png"/>
+    </issue>
+
+    <issue
+        id="IconDuplicates"
+        message="The following unrelated icon files have identical contents: ic_launcher.png, ic_launcher_blue.png, ic_launcher_gray.png">
+        <location
+            file="src/main/res/mipmap-xxxhdpi/ic_launcher_gray.png"/>
+        <location
+            file="src/main/res/mipmap-xxxhdpi/ic_launcher_blue.png"/>
+        <location
+            file="src/main/res/mipmap-xxxhdpi/ic_launcher.png"/>
+    </issue>
+
+    <issue
+        id="IconDuplicates"
+        message="The following unrelated icon files have identical contents: ic_launcher_blue_foreground.png, ic_launcher_foreground.png, ic_launcher_gray_foreground.png">
+        <location
+            file="src/main/res/mipmap-hdpi/ic_launcher_gray_foreground.png"/>
+        <location
+            file="src/main/res/mipmap-hdpi/ic_launcher_foreground.png"/>
+        <location
+            file="src/main/res/mipmap-hdpi/ic_launcher_blue_foreground.png"/>
+    </issue>
+
+    <issue
+        id="IconDuplicates"
+        message="The following unrelated icon files have identical contents: ic_launcher_blue_foreground.png, ic_launcher_foreground.png, ic_launcher_gray_foreground.png">
+        <location
+            file="src/main/res/mipmap-mdpi/ic_launcher_gray_foreground.png"/>
+        <location
+            file="src/main/res/mipmap-mdpi/ic_launcher_foreground.png"/>
+        <location
+            file="src/main/res/mipmap-mdpi/ic_launcher_blue_foreground.png"/>
+    </issue>
+
+    <issue
+        id="IconDuplicates"
+        message="The following unrelated icon files have identical contents: ic_launcher_blue_foreground.png, ic_launcher_foreground.png, ic_launcher_gray_foreground.png">
+        <location
+            file="src/main/res/mipmap-xhdpi/ic_launcher_gray_foreground.png"/>
+        <location
+            file="src/main/res/mipmap-xhdpi/ic_launcher_foreground.png"/>
+        <location
+            file="src/main/res/mipmap-xhdpi/ic_launcher_blue_foreground.png"/>
+    </issue>
+
+    <issue
+        id="IconDuplicates"
+        message="The following unrelated icon files have identical contents: ic_launcher_blue_foreground.png, ic_launcher_foreground.png, ic_launcher_gray_foreground.png">
+        <location
+            file="src/main/res/mipmap-xxhdpi/ic_launcher_gray_foreground.png"/>
+        <location
+            file="src/main/res/mipmap-xxhdpi/ic_launcher_foreground.png"/>
+        <location
+            file="src/main/res/mipmap-xxhdpi/ic_launcher_blue_foreground.png"/>
+    </issue>
+
+    <issue
+        id="IconDuplicates"
+        message="The following unrelated icon files have identical contents: ic_launcher_blue_foreground.png, ic_launcher_foreground.png, ic_launcher_gray_foreground.png">
+        <location
+            file="src/main/res/mipmap-xxxhdpi/ic_launcher_gray_foreground.png"/>
+        <location
+            file="src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png"/>
+        <location
+            file="src/main/res/mipmap-xxxhdpi/ic_launcher_blue_foreground.png"/>
+    </issue>
+
+    <issue
+        id="IconDuplicates"
+        message="The following unrelated icon files have identical contents: ic_launcher_blue_round.png, ic_launcher_gray_round.png, ic_launcher_round.png">
+        <location
+            file="src/main/res/mipmap-hdpi/ic_launcher_round.png"/>
+        <location
+            file="src/main/res/mipmap-hdpi/ic_launcher_gray_round.png"/>
+        <location
+            file="src/main/res/mipmap-hdpi/ic_launcher_blue_round.png"/>
+    </issue>
+
+    <issue
+        id="IconDuplicates"
+        message="The following unrelated icon files have identical contents: ic_launcher_blue_round.png, ic_launcher_gray_round.png, ic_launcher_round.png">
+        <location
+            file="src/main/res/mipmap-mdpi/ic_launcher_round.png"/>
+        <location
+            file="src/main/res/mipmap-mdpi/ic_launcher_gray_round.png"/>
+        <location
+            file="src/main/res/mipmap-mdpi/ic_launcher_blue_round.png"/>
+    </issue>
+
+    <issue
+        id="IconDuplicates"
+        message="The following unrelated icon files have identical contents: ic_launcher_blue_round.png, ic_launcher_gray_round.png, ic_launcher_round.png">
+        <location
+            file="src/main/res/mipmap-xhdpi/ic_launcher_round.png"/>
+        <location
+            file="src/main/res/mipmap-xhdpi/ic_launcher_gray_round.png"/>
+        <location
+            file="src/main/res/mipmap-xhdpi/ic_launcher_blue_round.png"/>
+    </issue>
+
+    <issue
+        id="IconDuplicates"
+        message="The following unrelated icon files have identical contents: ic_launcher_blue_round.png, ic_launcher_gray_round.png, ic_launcher_round.png">
+        <location
+            file="src/main/res/mipmap-xxhdpi/ic_launcher_round.png"/>
+        <location
+            file="src/main/res/mipmap-xxhdpi/ic_launcher_gray_round.png"/>
+        <location
+            file="src/main/res/mipmap-xxhdpi/ic_launcher_blue_round.png"/>
+    </issue>
+
+    <issue
+        id="IconDuplicates"
+        message="The following unrelated icon files have identical contents: ic_launcher_blue_round.png, ic_launcher_gray_round.png, ic_launcher_round.png">
+        <location
+            file="src/main/res/mipmap-xxxhdpi/ic_launcher_round.png"/>
+        <location
+            file="src/main/res/mipmap-xxxhdpi/ic_launcher_gray_round.png"/>
+        <location
+            file="src/main/res/mipmap-xxxhdpi/ic_launcher_blue_round.png"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="            prefs.edit().putString(KEY_OLA_MAPS_API_KEY, PreferenceEncryptor.encrypt(currentOlaKey)).apply()"
+        errorLine2="            ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="396"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putString(KEY_KTRC_LEVEL, level).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="525"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putString(KEY_LAST_BIKE_MAC, mac).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="531"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_FIRST_LAUNCH_PROMPT, shown).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="536"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_DISCLAIMER_ACCEPTED, accepted).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="541"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putString(KEY_CUSTOM_BRAND_NAME, finalName).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="549"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putString(KEY_PREFERRED_CURRENCY, sanitized).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="555"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_KEEP_DASHBOARD_SCREEN_ON, enabled).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="560"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_AUTO_ROTATE_DASHBOARD, enabled).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="565"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="609"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="631"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putString(KEY_SPEED_UNIT, unit.name).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="636"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putString(KEY_TEMP_UNIT, unit.name).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="641"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_CALL_NOTIF, enabled).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="646"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_SMS_NOTIF, enabled).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="651"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_TBT_NAV, enabled).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="656"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putString(KEY_NAV_SOURCE, source.name).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="661"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putString(KEY_OLA_MAPS_API_KEY, encrypted).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="668"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putString(KEY_OLA_MAP_STYLE, style.styleId).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="673"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_AUTO_CHOOSE_FASTEST_ROUTE, enabled).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="678"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="            prefs.edit().putString(KEY_RECENT_DESTINATIONS, arr.toString()).apply()"
+        errorLine2="            ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="715"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="            prefs.edit().remove(KEY_RECENT_DESTINATIONS).apply()"
+        errorLine2="            ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="722"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_BATTERY_MIRROR, enabled).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="727"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_DASH_CLOCK_SYNC, enabled).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="732"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_DEV_UNLOCKED, unlocked).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="737"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putInt(KEY_PARKED_EXPIRY_HOURS, validHours).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="743"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="            prefs.edit().putInt(KEY_SHIFT_LAMP_RPM, rpm).apply()"
+        errorLine2="            ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="749"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="755"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="774"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="            prefs.edit()"
+        errorLine2="            ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="794"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="            prefs.edit()"
+        errorLine2="            ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="809"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="            prefs.edit()"
+        errorLine2="            ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="824"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="            prefs.edit()"
+        errorLine2="            ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="854"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="            prefs.edit()"
+        errorLine2="            ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="872"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="            prefs.edit()"
+        errorLine2="            ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="886"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="            prefs.edit()"
+        errorLine2="            ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="916"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="932"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="947"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="964"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="982"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_AUTO_BACKUP_ENABLED, enabled).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1027"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putString(KEY_AUTO_BACKUP_SCHEDULE, schedule.name).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1032"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1037"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_AUTO_BACKUP_ENCRYPT, encrypt).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1048"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putString(KEY_AUTO_BACKUP_PASSWORD_ENC, encrypted).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1054"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putLong(KEY_LAST_BACKUP_TIMESTAMP, timestampMs).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1064"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putString(KEY_RIDER_NAME, name).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1069"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_CRASH_ENABLED, enabled).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1074"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putString(KEY_CRASH_SENSITIVITY, sensitivity.name).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1079"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putInt(KEY_CRASH_COUNTDOWN, seconds).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1084"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putInt(KEY_CRASH_SIM_ID, subId).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1089"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putString(KEY_CRASH_CONTACTS, json).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1102"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_AUDIO_ALERTS_ENABLED, enabled).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1107"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_AUDIO_REV_LIMIT, enabled).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1112"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_AUDIO_SPEED_THRESHOLD, enabled).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1117"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_AUDIO_LEAN_ANGLE, enabled).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1122"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putInt(KEY_AUDIO_LEAN_DEG, deg).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1127"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_CURVE_AHEAD_ALERT, enabled).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1132"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putInt(KEY_CURVE_SENSITIVITY, clamped).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1138"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_CURVE_ALERT_USE_TTS, useTts).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1143"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putBoolean(KEY_NAV_VOICE_ENABLED, enabled).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1148"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putString(KEY_CRASH_NOTIFIED, json).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1173"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        prefs.edit().putString(KEY_SIM_OVERRIDES, json).apply()"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1190"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        val editor = prefs.edit()"
+        errorLine2="                     ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/preferences/AppPreferences.kt"
+            line="1296"
+            column="22"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="                    Uri.parse(&quot;package:${context.packageName}&quot;)"
+        errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/utils/AppUpdateManager.kt"
+            line="201"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="            val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)).apply {"
+        errorLine2="                                                           ~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/utils/AppUpdateManager.kt"
+            line="228"
+            column="60"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="                val uri = Uri.parse(prefs.autoBackupFolderUri)"
+        errorLine2="                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/backup/BackupScheduler.kt"
+            line="103"
+            column="27"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="                Uri.parse(&quot;package:${context.packageName}&quot;)"
+        errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/utils/DeviceUtils.kt"
+            line="135"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="                                    data = Uri.parse(&quot;package:${context.packageName}&quot;)"
+        errorLine2="                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/components/FirstLaunchDialog.kt"
+            line="366"
+            column="44"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="                                    data = Uri.parse(&quot;package:${context.packageName}&quot;)"
+        errorLine2="                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/components/FirstLaunchDialog.kt"
+            line="366"
+            column="44"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="                    data = android.net.Uri.parse(&quot;package:$packageName&quot;)"
+        errorLine2="                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/MainActivity.kt"
+            line="229"
+            column="28"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="                    data = android.net.Uri.parse(&quot;package:$packageName&quot;)"
+        errorLine2="                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/MainActivity.kt"
+            line="229"
+            column="28"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX function `createBitmap` instead?"
+        errorLine1="            val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)"
+        errorLine2="                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/MaintenanceScreen.kt"
+            line="1584"
+            column="23"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="                val uri = android.net.Uri.parse(prefs.autoBackupFolderUri)"
+        errorLine2="                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/maintenance/MaintenanceStore.kt"
+            line="155"
+            column="27"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(&quot;$repoUrl/blob/main/LICENSE&quot;))"
+        errorLine2="                                                                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/components/OpenSourceLicensesDialog.kt"
+            line="153"
+            column="73"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="            val uri = Uri.parse("
+        errorLine2="                      ^">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/components/ParkedBikeView.kt"
+            line="66"
+            column="23"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="                        setBackgroundColor(AndroidColor.parseColor(&quot;#121417&quot;))"
+        errorLine2="                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/components/RideMapView.kt"
+            line="359"
+            column="44"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="                            data = Uri.parse(&quot;package:${context.packageName}&quot;)"
+        errorLine2="                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/SettingsScreen.kt"
+            line="516"
+            column="36"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="                            data = Uri.parse(&quot;package:${context.packageName}&quot;)"
+        errorLine2="                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/SettingsScreen.kt"
+            line="516"
+            column="36"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(githubUrl))"
+        errorLine2="                                                                        ~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/screens/SettingsScreen.kt"
+            line="2791"
+            column="73"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="                    setBackgroundColor(AndroidColor.parseColor(&quot;#121417&quot;))"
+        errorLine2="                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/components/VisualMapView.kt"
+            line="613"
+            column="40"/>
+    </issue>
+
+    <issue
+        id="UseTomlInstead"
+        message="Use version catalog instead"
+        errorLine1="  testImplementation(&quot;org.json:json:20240303&quot;)"
+        errorLine2="                     ~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle.kts"
+            line="179"
+            column="22"/>
+    </issue>
+
+    <issue
+        id="ClickableViewAccessibility"
+        message="`onTouch` lambda should call `View#performClick` when a click is detected"
+        errorLine1="                    setOnTouchListener { v, event ->"
+        errorLine2="                                       ^">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/ui/components/VisualMapView.kt"
+            line="614"
+            column="40"/>
+    </issue>
+
+    <issue
+        id="ConstantLocale"
+        message="Assigning `Locale.getDefault()` to a final static field is suspicious; this code will not work correctly if the user changes locale while the app is running"
+        errorLine1="    private val timeFormat = SimpleDateFormat(&quot;HH:mm:ss.SSS&quot;, Locale.getDefault())"
+        errorLine2="                                                              ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/kalaiselvan/ride/logs/LogStore.kt"
+            line="21"
+            column="63"/>
+    </issue>
+
+</issues>

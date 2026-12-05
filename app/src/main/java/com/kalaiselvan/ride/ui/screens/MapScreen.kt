@@ -304,20 +304,7 @@ fun MapScreen(
         ) {
             // ── TOP SECTION: Search Bar OR Preview Target Header OR Active Guidance HUD ──────────────────
             if (!isFullScreenMap) {
-                if (isNavigating) {
-                    CockpitGuidanceHUD(
-                        distanceMeters = distanceToNextTurn,
-                        instruction = currentInstruction,
-                        bikeIcon = currentBikeIcon,
-                        isRerouting = isRerouting,
-                        isWrongRoute = isWrongRoute,
-                        isRouteCelebrationActive = isRouteCelebrationActive,
-                        isRouteCelebrationFlashing = isRouteCelebrationFlashing,
-                        isBikeConnected = isBikeConnected,
-                        stepTotalMeters = if (stepTotalDistanceMeters > 0) stepTotalDistanceMeters else (currentRoute?.steps?.getOrNull(currentStepIndex)?.distanceMeters ?: 500),
-                        hasStartedMoving = hasStartedMoving,
-                        speedUnit = userPrefs.speedUnit
-                    )
+                if (isNavigating || activeCurveAlert != null) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -332,6 +319,21 @@ fun MapScreen(
                             }
                         }
                     }
+                }
+                if (isNavigating) {
+                    CockpitGuidanceHUD(
+                        distanceMeters = distanceToNextTurn,
+                        instruction = currentInstruction,
+                        bikeIcon = currentBikeIcon,
+                        isRerouting = isRerouting,
+                        isWrongRoute = isWrongRoute,
+                        isRouteCelebrationActive = isRouteCelebrationActive,
+                        isRouteCelebrationFlashing = isRouteCelebrationFlashing,
+                        isBikeConnected = isBikeConnected,
+                        stepTotalMeters = if (stepTotalDistanceMeters > 0) stepTotalDistanceMeters else (currentRoute?.steps?.getOrNull(currentStepIndex)?.distanceMeters ?: 500),
+                        hasStartedMoving = hasStartedMoving,
+                        speedUnit = userPrefs.speedUnit
+                    )
                 } else if (previewRoute != null) {
                     CockpitRouteTargetHeader(
                         destinationName = previewRoute!!.destinationName,
@@ -2190,6 +2192,7 @@ private fun CurveAheadBanner(alert: ActiveCurveAlert) {
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
+            modifier = Modifier.weight(1f, fill = false),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -2213,12 +2216,15 @@ private fun CurveAheadBanner(alert: ActiveCurveAlert) {
                 color = accent,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp
+                letterSpacing = 0.8.sp,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
         }
 
         Text(
             text = distText,
+            modifier = Modifier.padding(start = 8.dp),
             color = TextMain,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.ExtraBold

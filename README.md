@@ -7,7 +7,7 @@
 [![Connectivity](https://img.shields.io/badge/BLE-Bluetooth%205.0%20GATT-0082FC?logo=bluetooth&logoColor=white)](https://www.bluetooth.com)
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen?logo=gradle)](https://github.com/kalaiselvan-a/MyRide)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.0.12-green.svg)](https://github.com/kalaiselvan-a/MyRide/releases)
+[![Release](https://img.shields.io/badge/Release-v1.0.13-green.svg)](https://github.com/kalaiselvan-a/MyRide/releases)
 
 > **Notice**: MyRide is an independent, community-developed companion application for motorcycle riders. It is **not** an official product of, nor affiliated with, Kawasaki Heavy Industries, Ltd., Kawasaki Motors Corp., or any of their regional subsidiaries.
 
@@ -87,6 +87,7 @@ MyRide is **local-first** (no proprietary MyRide cloud backend or user account):
     - [Automated Emergency SMS & Loud Alarm Buzzer](#automated-emergency-sms--loud-alarm-buzzer)
 12. [Settings, Security & Encrypted Backups](#12-settings-security--encrypted-backups)
     - [Encrypted Backups (AES-GCM / PBKDF2)](#encrypted-backups)
+    - [Verified In-App Updates](#verified-in-app-updates)
     - [Dynamic Home Screen Launcher Icon](#dynamic-home-screen-launcher-icon)
 13. [Developer & Diagnostics Screen (DEV)](#13-developer--diagnostics-screen-dev)
 14. [Troubleshooting & FAQ](#14-troubleshooting--faq)
@@ -118,6 +119,10 @@ Ensure you have the Android SDK (API 36) and Java 17 installed:
 git clone https://github.com/kalaiselvan-arumugam/MyRide.git
 cd MyRide
 ./gradlew assembleProductionDebug
+```
+To run unit tests and Android Lint locally (the same checks run in GitHub Actions CI):
+```bash
+./gradlew testProductionDebugUnitTest lintProductionDebug
 ```
 The compiled APK will be located at:
 `app/build/outputs/apk/production/debug/app-production-debug.apk`
@@ -225,7 +230,7 @@ The **DASH** screen is a dedicated zero-scroll vehicle dynamics cockpit engineer
 * **Linear G-Force**: Measures longitudinal acceleration force (`+G`) under throttle and braking deceleration (`-G`).
 
 ### Cockpit Audio Alerts (Zero-Asset Helmet Sound Cues)
-MyRide features an ultra-low-latency, zero-asset audio synthesizer engine (`AudioAlertManager`) designed for helmet Bluetooth intercoms (Sena, Cardo, FreedConn) and TWS earbuds. Instead of playing heavy MP3/WAV audio files that introduce playback lag and APK bloat, MyRide synthesizes mathematical 16-bit PCM sine waves directly in code via Android `AudioTrack`:
+MyRide features an ultra-low-latency, zero-asset audio synthesizer engine (`AudioAlertManager`) designed for helmet Bluetooth intercoms (Sena, Cardo, FreedConn) and wired/wireless earphones. Instead of playing heavy MP3/WAV audio files that introduce playback lag and APK bloat, MyRide synthesizes mathematical 16-bit PCM sine waves directly in code via Android `AudioTrack`:
 
 * **Rev Limit / Shift Lamp Alert**:
   * **When it plays**: Triggers instantly when engine RPM crosses the shift lamp threshold (or redline, e.g., 11,000 RPM).
@@ -242,7 +247,7 @@ MyRide features an ultra-low-latency, zero-asset audio synthesizer engine (`Audi
   * **Tone characteristics**: A gentle acoustic blip at **680 Hz** (85ms duration) with 6ms smooth envelope fade to eliminate speaker pop clicks.
   * **Binaural 3D Spatial Audio**: Plays strictly in the **Left ear** for left-hand corners and **Right ear** for right-hand corners.
   * **Cornering Hysteresis**: Features an 8° release hysteresis (must straighten the bike by >= 8° from the threshold before re-arming for the next apex) and a 2.0-second safety cooldown.
-* **Audio Focus & Safety**: Uses `USAGE_ASSISTANCE_NAVIGATION_GUIDANCE` and `CONTENT_TYPE_SONIFICATION` so alerts cleanly duck background music without interrupting helmet intercom conversations. Can be individually configured or toggled entirely in **SETTINGS -> COCKPIT AUDIO ALERTS**.
+* **Audio Focus, Master Switch & Safety**: Uses `USAGE_ASSISTANCE_NAVIGATION_GUIDANCE` and `CONTENT_TYPE_SONIFICATION` so alerts cleanly duck background music without interrupting helmet intercom conversations. **Enable Audio Alerts** in **SETTINGS -> COCKPIT AUDIO ALERTS** acts as the master switch for all earphones/helmet audio—including cockpit telemetry tones and **Navigation & Curve Alerts** (**TTS** or **Chimes** mode).
 
 ### Engine Health & Trip Statistics
 * **Coolant Temperature**: Live engine water temperature with thermal threshold alerts.
@@ -292,8 +297,8 @@ MyRide delivers turn directions directly to your motorcycle's TFT instrument clu
 When navigating with Ola Maps, MyRide analyzes the fetched `overview=full` route polyline locally (with zero extra API calls) to detect upcoming **Moderate**, **Sharp**, and **Hairpin** bends:
 * **Physics-Based Triggering**: Evaluates lateral acceleration ($a_y = v^2 / R$) against your live speed and curve radius, with speed floors and a one-way per-curve state machine so each curve alerts once without spamming.
 * **Headset & Pocket Modes**:
-  * **Headset Connected (Bluetooth / Wired / USB-C)**: Plays directional stereo PCM chimes (left/right ear).
-  * **No Headset (Pocket / Bar-Mounted)**: Suppresses speaker audio (SOS/Crash buzzer remains unaffected) and triggers distinct heavy vibration patterns in-pocket.
+  * **Earphones / Helmet Connected (Bluetooth / Wired / USB-C)**: When **Enable Audio Alerts** is ON, plays either spoken `TextToSpeech` (pre-warmed on navigation start) or synthesized stereo chimes (**SETTINGS → COCKPIT AUDIO ALERTS → Navigation & Curve Alerts: TTS / Chimes**) for both Turn-by-Turn Navigation and Curve Ahead alerts.
+  * **No Earphones / Helmet (Pocket / Bar-Mounted)**: Suppresses speaker audio (SOS/Crash buzzer remains unaffected) and triggers distinct heavy vibration patterns in-pocket.
 * **Glanceable Map HUD & Settings**: Displays a fixed-height directional banner with distance countdown on the Map screen, and supports **Relaxed / Standard / Sporty** sensitivity in **SETTINGS → Turn-by-Turn Navigation**.
 
 ### Option B: External Map Mirroring (Google Maps, Waze, HERE WeGo)
@@ -517,6 +522,9 @@ Export your complete riding records, service history, and attached invoice image
 * **Security Baseline**: Encrypted with your custom password using AES-256-GCM authenticated encryption and PBKDF2 key derivation.
 * **Automated Scheduling**: Optional weekly or daily backup exports to your device storage or cloud-synced folders.
 * **Zero-Loss Restore**: Move your archive to any new smartphone and restore your entire history in seconds.
+
+### Verified In-App Updates
+In-app updates from GitHub Releases enforce `https://` GitHub host allowlisting, SHA-256 digest verification (when provided by GitHub's release API), and signing-certificate matching against the currently installed app before launching Android's package installer.
 
 ### Dynamic Home Screen Launcher Icon
 The app's launcher icon adapts dynamically:

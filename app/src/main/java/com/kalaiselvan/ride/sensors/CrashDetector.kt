@@ -24,15 +24,24 @@ class CrashDetector(
     private val handler = Handler(Looper.getMainLooper())
 
     // Thresholds per sensitivity
-    private val accelThresholdG: Float get() = when (sensitivity) {
-        CrashSensitivity.LOW    -> 7.0f
-        CrashSensitivity.MEDIUM -> 5.5f
-        CrashSensitivity.HIGH   -> 4.0f
-    }
-    private val gyroThresholdRad: Float get() = when (sensitivity) {
-        CrashSensitivity.LOW    -> 7.0f   // ~400°/s
-        CrashSensitivity.MEDIUM -> 5.5f   // ~315°/s
-        CrashSensitivity.HIGH   -> 4.0f   // ~230°/s
+    private val accelThresholdG: Float get() = accelThresholdFor(sensitivity)
+    private val gyroThresholdRad: Float get() = gyroThresholdFor(sensitivity)
+
+    companion object {
+        internal fun accelThresholdFor(sensitivity: CrashSensitivity): Float = when (sensitivity) {
+            CrashSensitivity.LOW -> 7.0f
+            CrashSensitivity.MEDIUM -> 5.5f
+            CrashSensitivity.HIGH -> 4.0f
+        }
+
+        internal fun gyroThresholdFor(sensitivity: CrashSensitivity): Float = when (sensitivity) {
+            CrashSensitivity.LOW -> 7.0f
+            CrashSensitivity.MEDIUM -> 5.5f
+            CrashSensitivity.HIGH -> 4.0f
+        }
+
+        internal fun isHighImpact(resultantG: Float, gyroMagRad: Float, sensitivity: CrashSensitivity): Boolean =
+            resultantG >= accelThresholdFor(sensitivity) && gyroMagRad >= gyroThresholdFor(sensitivity)
     }
 
     private var highImpactDetectedAt: Long = 0L

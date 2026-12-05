@@ -35,6 +35,17 @@ open class BikeNotificationListenerService : NotificationListenerService() {
         const val STATUS_ADDED = 0
         const val STATUS_REMOVED = 2
 
+        internal fun navAppDisplayName(pkg: String): String = when (pkg) {
+            MAPS_PACKAGE -> "Google Maps"
+            "com.google.android.apps.mapslite" -> "Google Maps Go"
+            WAZE_PACKAGE -> "Waze"
+            HERE_PACKAGE -> "HERE WeGo"
+            else -> pkg
+        }
+
+        internal fun formatConflictAppNames(packages: Set<String>): String =
+            packages.map { navAppDisplayName(it) }.sorted().joinToString(" & ")
+
         val CALL_PACKAGES = listOf(
             "com.google.android.dialer",
             "com.samsung.android.dialer",
@@ -389,14 +400,7 @@ open class BikeNotificationListenerService : NotificationListenerService() {
 
     private var isNavConflictAlertActive = false
     private var lastConflictPackages: Set<String> = emptySet()
-
-    private fun navAppDisplayName(pkg: String): String = when (pkg) {
-        MAPS_PACKAGE -> "Google Maps"
-        "com.google.android.apps.mapslite" -> "Google Maps Go"
-        WAZE_PACKAGE -> "Waze"
-        HERE_PACKAGE -> "HERE WeGo"
-        else -> pkg
-    }
+    private var navConflictChannelCreated = false
 
     private fun checkNavAppConflict() {
         try {
@@ -409,7 +413,7 @@ open class BikeNotificationListenerService : NotificationListenerService() {
             if (activeNavApps.size > 1) {
                 if (!isNavConflictAlertActive || activeNavApps != lastConflictPackages) {
                     val channelId = "nav_conflict_channel"
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    if (!navConflictChannelCreated && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                         val channel = android.app.NotificationChannel(
                             channelId,
                             "Navigation App Conflicts",
@@ -418,9 +422,10 @@ open class BikeNotificationListenerService : NotificationListenerService() {
                             description = "Alerts when multiple navigation apps are active simultaneously"
                         }
                         nm.createNotificationChannel(channel)
+                        navConflictChannelCreated = true
                     }
 
-                    val appNames = activeNavApps.map { navAppDisplayName(it) }.sorted().joinToString(" & ")
+                    val appNames = formatConflictAppNames(activeNavApps)
                     val notif = Notification.Builder(this, channelId)
                         .setSmallIcon(android.R.drawable.ic_dialog_alert)
                         .setContentTitle("Multiple Navigation Apps Active")
