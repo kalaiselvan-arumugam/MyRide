@@ -62,7 +62,7 @@ class TelemetryEngine private constructor(
             sessionMaxLeanR = appPrefs.userPreferences.value.lastSessionMaxLeanR,
             sessionMaxWheelie = appPrefs.userPreferences.value.lastSessionMaxWheelie,
             sessionMaxStoppie = appPrefs.userPreferences.value.lastSessionMaxStoppie,
-            sessionMaxG = appPrefs.userPreferences.value.lastSessionMaxG,
+            sessionMaxG = resolveSavedLastSessionMaxG(appPrefs.userPreferences.value.lastSessionMaxG),
             parkedLat = appPrefs.userPreferences.value.parkedLat,
             parkedLon = appPrefs.userPreferences.value.parkedLon,
             parkedAccuracy = appPrefs.userPreferences.value.parkedAccuracy,
@@ -627,11 +627,14 @@ class TelemetryEngine private constructor(
                 sessionMaxLeanR = savedPrefs.lastSessionMaxLeanR,
                 sessionMaxWheelie = savedPrefs.lastSessionMaxWheelie,
                 sessionMaxStoppie = savedPrefs.lastSessionMaxStoppie,
-                sessionMaxG = savedPrefs.lastSessionMaxG
+                sessionMaxG = resolveSavedLastSessionMaxG(savedPrefs.lastSessionMaxG)
             )
         }
         sessionMovingStarted = false
     }
+
+    private fun resolveSavedLastSessionMaxG(savedMaxG: Float): Float =
+        if (savedMaxG > 0f) savedMaxG else (RideSessionRecorder.completedSessions.value.firstOrNull()?.maxGForce ?: 0f)
 
     private fun handleConnectionChange(status: ConnectionStatus) {
         when (status) {
@@ -692,6 +695,13 @@ class TelemetryEngine private constructor(
             isBtConnected = false,
             isBtConnecting = isReconnecting,
             connectedDeviceName = null,
+            rpm = 0f,
+            targetRpm = 0f,
+            speed = 0f,
+            targetSpeed = 0f,
+            currentLean = 0f,
+            throttle = 0f,
+            gForce = 0f,
             cruiseState = CruiseState.OFF,
             cruiseSetSpeed = 0,
             gear = null,

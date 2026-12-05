@@ -565,9 +565,7 @@ class BikeGattManager(
         }
         val maxPayload = (negotiatedMtu - 3).coerceAtLeast(20)
         if (frame.data.size > maxPayload) {
-            LogStore.logEvent("Write dropped, frame (${frame.data.size}B) exceeds MTU payload ($maxPayload B): ${frame.label}")
-            opDone(token)
-            return
+            LogStore.logEvent("Warning: frame (${frame.data.size}B) exceeds negotiated MTU payload ($maxPayload B): ${frame.label}")
         }
 
         waiting = WAIT_WRITE
@@ -858,6 +856,10 @@ class BikeGattManager(
                 // and the ECU session never goes stale.
                 if (tick % 3 == 0) {
                     sendPhoneStatus()
+                    if (!callOngoing) {
+                        sendInitial48()
+                        sendInitial1B()
+                    }
                 }
             }
         }

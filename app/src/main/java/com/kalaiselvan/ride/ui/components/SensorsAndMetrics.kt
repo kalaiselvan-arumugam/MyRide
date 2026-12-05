@@ -81,7 +81,7 @@ fun RideModesAndStatsRow(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val modes = listOf("RAIN", "ROAD", "SPORT", "RIDER")
             modes.forEach { mode ->
-                val isActive = activeMode.isNotBlank() && mode.equals(activeMode, ignoreCase = true)
+                val isActive = activeMode.isNotBlank() && activeMode.startsWith(mode, ignoreCase = true)
                 Text(
                     text = mode,
                     color = if (isActive) TextMain else TextMuted.copy(alpha = 0.35f),
