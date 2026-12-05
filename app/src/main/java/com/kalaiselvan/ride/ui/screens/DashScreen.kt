@@ -948,7 +948,7 @@ fun DashScreenLandscape(
                             Text(text = "STOPPIE", color = TextMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                         }
 
-                        val gMaxDisplay = if (telemetry.isBtConnected && telemetry.sessionMaxG > 0f) String.format(java.util.Locale.US, "%.2f", telemetry.sessionMaxG) else "--"
+                        val gMaxDisplay = if (telemetry.sessionMaxG > 0f) String.format(java.util.Locale.US, "%.2f", telemetry.sessionMaxG) else "--"
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(text = gMaxDisplay, color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                             Text(text = "G-FORCE", color = TextMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
