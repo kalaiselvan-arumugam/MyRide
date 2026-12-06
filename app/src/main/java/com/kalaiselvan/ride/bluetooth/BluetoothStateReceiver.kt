@@ -36,9 +36,10 @@ class BluetoothStateReceiver : BroadcastReceiver() {
 
         when (action) {
             BackgroundBleScanner.ACTION_BLE_FOUND -> {
-                // Verify the broadcast comes strictly from our own package to prevent intent spoofing
+                // Verify the broadcast comes strictly from our own PendingIntent (package + unforgeable per-process token)
                 val senderPackage = intent.`package` ?: intent.component?.packageName
-                if (senderPackage != context.packageName) {
+                val token = intent.getStringExtra(BackgroundBleScanner.EXTRA_SCAN_TOKEN)
+                if (senderPackage != context.packageName || token != BackgroundBleScanner.scanToken) {
                     LogStore.logEvent("BluetoothStateReceiver: Rejected unauthorized external BLE broadcast from ${senderPackage ?: "unknown"}")
                     return
                 }

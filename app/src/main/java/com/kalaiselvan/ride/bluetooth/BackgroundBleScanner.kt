@@ -33,7 +33,10 @@ import java.util.regex.Pattern
 object BackgroundBleScanner {
 
     const val ACTION_BLE_FOUND = "com.kalaiselvan.ride.ACTION_BLE_FOUND"
+    const val EXTRA_SCAN_TOKEN = "com.kalaiselvan.ride.EXTRA_SCAN_TOKEN"
     private const val REQUEST_CODE_BG_BLE_SCAN = 9002
+
+    internal val scanToken: String by lazy { java.util.UUID.randomUUID().toString() }
 
     val BIKE_NAME_PATTERN: Pattern = Pattern.compile("(?i).*(bike|le_).*")
 
@@ -81,6 +84,7 @@ object BackgroundBleScanner {
         val intent = Intent(context, BluetoothStateReceiver::class.java).apply {
             action = ACTION_BLE_FOUND
             setPackage(context.packageName)
+            putExtra(EXTRA_SCAN_TOKEN, scanToken)
         }
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE

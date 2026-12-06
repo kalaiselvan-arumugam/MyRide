@@ -533,13 +533,15 @@ object BackupManager {
                         }
                         name.startsWith("receipts/") && !entry.isDirectory -> {
                             val fileName = name.removePrefix("receipts/")
-                            if (fileName.isNotBlank()) {
-                                onProgress?.invoke(0.70f, "Restoring attachment: $fileName...")
-                                val destFile = File(receiptsDir, fileName)
+                            val destFile = resolveSafeReceiptFile(receiptsDir, fileName)
+                            if (destFile != null) {
+                                onProgress?.invoke(0.70f, "Restoring attachment: ${destFile.name}...")
                                 FileOutputStream(destFile).use { out ->
                                     zipIn.copyTo(out, BUFFER_SIZE)
                                 }
                                 receiptFilesRestored++
+                            } else if (fileName.isNotBlank()) {
+                                Log.w(TAG, "Blocked unsafe zip entry path: $name")
                             }
                         }
                         name == "preferences.json" -> {
@@ -630,5 +632,14 @@ object BackupManager {
             Log.e(TAG, "performAutoBackupToDirectory failed: ${e.message}", e)
             false
         }
+    }
+
+    internal fun resolveSafeReceiptFile(receiptsDir: File, fileName: String): File? {
+        if (fileName.isBlank()) return null
+        val destFile = File(receiptsDir, fileName)
+        val baseCanonical = receiptsDir.canonicalPath.let {
+            if (it.endsWith(File.separator)) it else it + File.separator
+        }
+        return if (destFile.canonicalPath.startsWith(baseCanonical)) destFile else null
     }
 }
