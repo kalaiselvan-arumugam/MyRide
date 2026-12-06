@@ -469,7 +469,7 @@ class AppPreferences private constructor(context: Context) {
             autoBackupSchedule = BackupSchedule.fromName(prefs.getString(KEY_AUTO_BACKUP_SCHEDULE, BackupSchedule.DAILY.name) ?: BackupSchedule.DAILY.name),
             autoBackupFolderUri = prefs.getString(KEY_AUTO_BACKUP_FOLDER_URI, "") ?: "",
             autoBackupFolderName = prefs.getString(KEY_AUTO_BACKUP_FOLDER_NAME, "") ?: "",
-            autoBackupEncrypt = prefs.getBoolean(KEY_AUTO_BACKUP_ENCRYPT, false),
+            autoBackupEncrypt = prefs.getBoolean(KEY_AUTO_BACKUP_ENCRYPT, true),
             autoBackupPasswordEncrypted = prefs.getString(KEY_AUTO_BACKUP_PASSWORD_ENC, "") ?: "",
             lastBackupTimestampMs = prefs.getLong(KEY_LAST_BACKUP_TIMESTAMP, 0L),
             riderName = prefs.getString(KEY_RIDER_NAME, "") ?: "",
@@ -1292,7 +1292,7 @@ class AppPreferences private constructor(context: Context) {
      * Atomically restores all preferences, dashboard metrics, destinations,
      * achievements, and settings from a backup JSONObject.
      */
-    fun applyBackupPreferences(json: JSONObject) {
+    fun applyBackupPreferences(json: JSONObject, allowSecuritySettings: Boolean = false) {
         val editor = prefs.edit()
 
         // 1. Dashboard
@@ -1389,18 +1389,19 @@ class AppPreferences private constructor(context: Context) {
             }
         }
         if (json.has("turnByTurnNav")) editor.putBoolean(KEY_TBT_NAV, json.optBoolean("turnByTurnNav", true))
-        if (json.has("navSource")) {
-            val src = json.optString("navSource", NavSource.DEFAULT_MAP.name)
-            try { NavSource.valueOf(src); editor.putString(KEY_NAV_SOURCE, src) } catch (_: Exception) {}
+        if (allowSecuritySettings) {
+            if (json.has("navSource")) {
+                val src = json.optString("navSource", NavSource.DEFAULT_MAP.name)
+                try { NavSource.valueOf(src); editor.putString(KEY_NAV_SOURCE, src) } catch (_: Exception) {}
+            }
+            if (json.has("olaMapsApiKey")) {
+                validateOlaApiKey(json.optString("olaMapsApiKey", ""))?.let { validKey ->
+                    editor.putString(KEY_OLA_MAPS_API_KEY, PreferenceEncryptor.encrypt(validKey))
+                }
+            }
         }
         if (json.has("olaMapStyle")) {
             editor.putString(KEY_OLA_MAP_STYLE, json.optString("olaMapStyle", OlaMapStyle.OLA_DARK.styleId))
-        }
-        if (json.has("olaMapsApiKey")) {
-            val rawKey = json.optString("olaMapsApiKey", "").trim()
-            if (rawKey.isNotBlank()) {
-                editor.putString(KEY_OLA_MAPS_API_KEY, PreferenceEncryptor.encrypt(rawKey))
-            }
         }
         if (json.has("autoChooseFastestRoute")) {
             editor.putBoolean(KEY_AUTO_CHOOSE_FASTEST_ROUTE, json.optBoolean("autoChooseFastestRoute", true))
@@ -1456,17 +1457,31 @@ class AppPreferences private constructor(context: Context) {
         if (json.has("keepDashboardScreenOn")) editor.putBoolean(KEY_KEEP_DASHBOARD_SCREEN_ON, json.optBoolean("keepDashboardScreenOn", true))
         if (json.has("autoRotateDashboard")) editor.putBoolean(KEY_AUTO_ROTATE_DASHBOARD, json.optBoolean("autoRotateDashboard", false))
 
-        // Crash Detection & Emergency SOS
-        if (json.has("crashDetectionEnabled")) editor.putBoolean(KEY_CRASH_ENABLED, json.optBoolean("crashDetectionEnabled", false))
-        if (json.has("crashSensitivity")) {
-            val cs = json.optString("crashSensitivity", CrashSensitivity.MEDIUM.name)
-            editor.putString(KEY_CRASH_SENSITIVITY, CrashSensitivity.fromName(cs).name)
+        // Crash Detection & Emergency SOS (security-sensitive: requires explicit confirmation)
+        if (allowSecuritySettings) {
+            if (json.has("crashDetectionEnabled")) editor.putBoolean(KEY_CRASH_ENABLED, json.optBoolean("crashDetectionEnabled", false))
+            if (json.has("crashSensitivity")) {
+                val cs = json.optString("crashSensitivity", CrashSensitivity.MEDIUM.name)
+                editor.putString(KEY_CRASH_SENSITIVITY, CrashSensitivity.fromName(cs).name)
+            }
+            if (json.has("crashCountdownSeconds")) editor.putInt(KEY_CRASH_COUNTDOWN, json.optInt("crashCountdownSeconds", 30))
+            if (json.has("crashSmsSubscriptionId")) editor.putInt(KEY_CRASH_SIM_ID, json.optInt("crashSmsSubscriptionId", -1))
+            if (json.has("crashEmergencyContacts")) {
+                validateContactsJson(json.optString("crashEmergencyContacts", "[]"))?.let {
+                    editor.putString(KEY_CRASH_CONTACTS, it)
+                }
+            }
+            if (json.has("crashNotifiedContacts")) {
+                validateContactsJson(json.optString("crashNotifiedContacts", "[]"))?.let {
+                    editor.putString(KEY_CRASH_NOTIFIED, it)
+                }
+            }
+            if (json.has("simPhoneOverrides")) {
+                validateSimOverridesJson(json.optString("simPhoneOverrides", "{}"))?.let {
+                    editor.putString(KEY_SIM_OVERRIDES, it)
+                }
+            }
         }
-        if (json.has("crashCountdownSeconds")) editor.putInt(KEY_CRASH_COUNTDOWN, json.optInt("crashCountdownSeconds", 30))
-        if (json.has("crashSmsSubscriptionId")) editor.putInt(KEY_CRASH_SIM_ID, json.optInt("crashSmsSubscriptionId", -1))
-        if (json.has("crashEmergencyContacts")) editor.putString(KEY_CRASH_CONTACTS, json.optString("crashEmergencyContacts", "[]"))
-        if (json.has("crashNotifiedContacts")) editor.putString(KEY_CRASH_NOTIFIED, json.optString("crashNotifiedContacts", "[]"))
-        if (json.has("simPhoneOverrides")) editor.putString(KEY_SIM_OVERRIDES, json.optString("simPhoneOverrides", "{}"))
 
         // Cockpit & Helmet Audio Alerts
         if (json.has("audioAlertsEnabled")) editor.putBoolean(KEY_AUDIO_ALERTS_ENABLED, json.optBoolean("audioAlertsEnabled", false))
@@ -1484,6 +1499,49 @@ class AppPreferences private constructor(context: Context) {
         // Atomically refresh active in-memory StateFlows
         _userPreferences.value = loadPreferences()
         _recentDestinations.value = loadRecentDestinations()
+    }
+
+    internal fun validatePhoneNumber(raw: String): String? {
+        val cleaned = raw.replace(" ", "").replace("-", "").trim()
+        return if (Regex("""^\+?[1-9]\d{6,14}$""").matches(cleaned)) cleaned else null
+    }
+
+    internal fun validateContactsJson(raw: String): String? {
+        return try {
+            val arr = org.json.JSONArray(raw)
+            val valid = org.json.JSONArray()
+            for (i in 0 until arr.length().coerceAtMost(5)) {
+                val item = arr.optString(i, "")
+                validatePhoneNumber(item)?.let { valid.put(it) }
+            }
+            if (valid.length() > 0 || arr.length() == 0) valid.toString() else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal fun validateSimOverridesJson(raw: String): String? {
+        return try {
+            val obj = org.json.JSONObject(raw)
+            val valid = org.json.JSONObject()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                validatePhoneNumber(obj.optString(k, ""))?.let { valid.put(k, it) }
+            }
+            if (valid.length() > 0 || obj.length() == 0) valid.toString() else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal fun validateOlaApiKey(raw: String): String? {
+        val trimmed = raw.trim()
+        return if (trimmed.isNotEmpty() && trimmed.length <= 128 && Regex("""^[A-Za-z0-9._-]+$""").matches(trimmed)) {
+            trimmed
+        } else {
+            null
+        }
     }
 }
 
