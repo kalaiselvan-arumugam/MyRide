@@ -14,7 +14,7 @@ import com.kalaiselvan.ride.telemetry.TelemetryEngine
  * Split from [BikePresenceService] so devices on API 24-30 never resolve [CompanionDeviceService].
  */
 @RequiresApi(Build.VERSION_CODES.S)
-@SuppressLint("MissingPermission")
+@SuppressLint("MissingPermission", "NewApi")
 class CompanionPresenceService : CompanionDeviceService() {
 
     override fun onDevicePresenceEvent(event: DevicePresenceEvent) {
