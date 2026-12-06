@@ -84,7 +84,9 @@ sealed class RestoreResult {
         val receiptFilesRestored: Int,
         val settingsRestored: Boolean,
         val ridesRestored: Boolean = false,
-        val rideCountRestored: Int = 0
+        val rideCountRestored: Int = 0,
+        val securitySummary: List<String> = emptyList(),
+        val pendingSecurityJson: String? = null
     ) : RestoreResult()
     object InvalidPassword : RestoreResult()
     data class Error(val message: String) : RestoreResult()
@@ -385,6 +387,7 @@ object BackupManager {
         context: Context,
         inputStream: InputStream,
         password: String? = null,
+        allowSecuritySettings: Boolean = false,
         onProgress: ((progress: Float, status: String) -> Unit)? = null
     ): RestoreResult {
         return try {
@@ -451,6 +454,8 @@ object BackupManager {
             var serviceRecordsRestored = 0
             var receiptFilesRestored = 0
             var settingsRestored = false
+            var pendingSecurityJson: String? = null
+            val securitySummary = mutableListOf<String>()
             var ridesRestored = false
             var rideCountRestored = 0
 
@@ -550,7 +555,28 @@ object BackupManager {
                             zipIn.copyTo(outBytes)
                             val jsonStr = outBytes.toString(Charsets.UTF_8.name())
                             try {
-                                applyPreferencesJson(context, JSONObject(jsonStr))
+                                val json = JSONObject(jsonStr)
+                                applyPreferencesJson(context, json, allowSecuritySettings)
+                                if (!allowSecuritySettings) {
+                                    if (json.has("crashEmergencyContacts")) {
+                                        securitySummary.add("Emergency contacts: ${json.optString("crashEmergencyContacts")}")
+                                    }
+                                    if (json.has("crashDetectionEnabled")) {
+                                        securitySummary.add("Crash detection: ${json.optBoolean("crashDetectionEnabled")}")
+                                    }
+                                    if (json.has("navSource")) {
+                                        securitySummary.add("Navigation source: ${json.optString("navSource")}")
+                                    }
+                                    if (json.has("olaMapsApiKey") && json.optString("olaMapsApiKey", "").isNotBlank()) {
+                                        securitySummary.add("Ola Maps API key")
+                                    }
+                                    if (json.has("simPhoneOverrides")) {
+                                        securitySummary.add("SIM phone overrides")
+                                    }
+                                    if (securitySummary.isNotEmpty()) {
+                                        pendingSecurityJson = json.toString()
+                                    }
+                                }
                                 settingsRestored = true
                             } catch (e: Exception) {
                                 Log.e(TAG, "Failed to apply restored preferences: ${e.message}")
@@ -583,7 +609,9 @@ object BackupManager {
                 receiptFilesRestored = receiptFilesRestored,
                 settingsRestored = settingsRestored,
                 ridesRestored = ridesRestored,
-                rideCountRestored = rideCountRestored
+                rideCountRestored = rideCountRestored,
+                securitySummary = securitySummary,
+                pendingSecurityJson = pendingSecurityJson
             )
         } catch (e: javax.crypto.AEADBadTagException) {
             RestoreResult.InvalidPassword
@@ -597,9 +625,9 @@ object BackupManager {
         }
     }
 
-    private fun applyPreferencesJson(context: Context, json: JSONObject) {
+    private fun applyPreferencesJson(context: Context, json: JSONObject, allowSecuritySettings: Boolean = false) {
         val appPrefs = AppPreferences.getInstance(context)
-        appPrefs.applyBackupPreferences(json)
+        appPrefs.applyBackupPreferences(json, allowSecuritySettings = allowSecuritySettings)
     }
 
     /**

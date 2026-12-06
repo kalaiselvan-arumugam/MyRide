@@ -152,8 +152,12 @@ class MaintenanceStore private constructor(private val context: Context) {
             val appPrefs = com.kalaiselvan.ride.preferences.AppPreferences.getInstance(context)
             val prefs = appPrefs.userPreferences.value
             if (prefs.autoBackupEnabled && prefs.autoBackupFolderUri.isNotBlank()) {
+                val (canProceed, password) = com.kalaiselvan.ride.backup.BackupScheduler.resolveBackupPassword(appPrefs)
+                if (!canProceed) {
+                    LogStore.logEvent("MaintenanceStore: encryption enabled without a stored password; skipping auto-backup")
+                    return
+                }
                 val uri = android.net.Uri.parse(prefs.autoBackupFolderUri)
-                val password = if (prefs.autoBackupEncrypt) appPrefs.getAutoBackupPassword() else null
                 CoroutineScope(Dispatchers.IO).launch {
                     val success = com.kalaiselvan.ride.backup.BackupManager.performAutoBackupToDirectory(
                         context,

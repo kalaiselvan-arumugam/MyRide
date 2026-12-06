@@ -99,9 +99,14 @@ object BackupScheduler {
         }
 
         if (isDue || lastBackup == 0L) {
+            val (canProceed, pass) = resolveBackupPassword(appPrefs)
+            if (!canProceed) {
+                LogStore.logEvent("BackupScheduler: encryption enabled without a stored password; skipping scheduled backup")
+                notifyBackupFailure(context, prefs.autoBackupFolderName)
+                return
+            }
             CoroutineScope(Dispatchers.IO).launch {
                 val uri = Uri.parse(prefs.autoBackupFolderUri)
-                val pass = if (prefs.autoBackupEncrypt) appPrefs.getAutoBackupPassword() else null
                 val ok = BackupManager.performAutoBackupToDirectory(context, uri, pass)
                 if (ok) {
                     appPrefs.setLastBackupTimestamp(System.currentTimeMillis())
@@ -113,6 +118,19 @@ object BackupScheduler {
                 }
             }
         }
+    }
+
+    /**
+     * Resolves the backup password for scheduled/auto backups.
+     * Returns `(true, password)` when encryption is on and a non-blank password is stored,
+     * `(true, null)` when encryption is intentionally disabled, or `(false, null)` to fail closed
+     * when encryption is enabled without a stored password.
+     */
+    internal fun resolveBackupPassword(appPrefs: AppPreferences): Pair<Boolean, String?> {
+        val prefs = appPrefs.userPreferences.value
+        if (!prefs.autoBackupEncrypt) return true to null
+        val stored = appPrefs.getAutoBackupPassword()
+        return if (stored.isNotBlank()) true to stored else false to null
     }
 
     private fun notifyBackupFailure(context: Context, folderName: String) {

@@ -240,6 +240,8 @@ fun SettingsScreen(
     var isBackingUp by remember { mutableStateOf(false) }
     var isRestoring by remember { mutableStateOf(false) }
     var showBackupProgressDialog by remember { mutableStateOf(false) }
+    var pendingSecurityRestoreJson by remember { mutableStateOf<String?>(null) }
+    var pendingSecurityRestoreSummary by remember { mutableStateOf<List<String>>(emptyList()) }
     var backupProgressTitle by remember { mutableStateOf("") }
     var backupProgress by remember { mutableFloatStateOf(0f) }
     var backupStatusText by remember { mutableStateOf("") }
@@ -3651,6 +3653,10 @@ fun SettingsScreen(
                                             showBackupProgressDialog = false
                                             when (restoreResult) {
                                                 is RestoreResult.Success -> {
+                                                    if (restoreResult.pendingSecurityJson != null && restoreResult.securitySummary.isNotEmpty()) {
+                                                        pendingSecurityRestoreJson = restoreResult.pendingSecurityJson
+                                                        pendingSecurityRestoreSummary = restoreResult.securitySummary
+                                                    }
                                                     val parts = mutableListOf<String>()
                                                     if (restoreResult.serviceRecordsRestored > 0) parts.add("${restoreResult.serviceRecordsRestored} service records")
                                                     if (restoreResult.rideCountRestored > 0) parts.add("${restoreResult.rideCountRestored} rides")
@@ -3690,6 +3696,50 @@ fun SettingsScreen(
     }
 
     // ── Backup / Restore Progress Modal Dialog ─────────────────
+    if (pendingSecurityRestoreJson != null) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = {
+                pendingSecurityRestoreJson = null
+                pendingSecurityRestoreSummary = emptyList()
+            },
+            titleContentColor = TextMain,
+            textContentColor = TextMuted,
+            title = { Text("Confirm Security Settings Restore", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "This backup contains security-sensitive settings:\n\n" +
+                        pendingSecurityRestoreSummary.joinToString("\n") { "• $it" } +
+                        "\n\nApply these changes?"
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        val jsonStr = pendingSecurityRestoreJson
+                        pendingSecurityRestoreJson = null
+                        pendingSecurityRestoreSummary = emptyList()
+                        if (jsonStr != null) {
+                            appPrefs.applyBackupPreferences(org.json.JSONObject(jsonStr), allowSecuritySettings = true)
+                            Toast.makeText(context, "Security settings restored", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
+                    Text("Restore including these settings", color = AccentGreen, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        pendingSecurityRestoreJson = null
+                        pendingSecurityRestoreSummary = emptyList()
+                    }
+                ) {
+                    Text("Cancel", color = TextMuted)
+                }
+            }
+        )
+    }
+
     if (showBackupProgressDialog) {
         Dialog(
             onDismissRequest = { /* Modal: keep visible until finished */ },

@@ -106,7 +106,7 @@
 
         <!-- Companion Device Service for zero-battery background wake-up and auto-connection -->
         <service
-            android:name=".bluetooth.BikePresenceService"
+            android:name=".bluetooth.CompanionPresenceService"
             android:label="Bike Presence"
             android:permission="android.permission.BIND_COMPANION_DEVICE_SERVICE"
             android:exported="true"
