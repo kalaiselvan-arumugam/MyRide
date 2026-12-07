@@ -345,6 +345,53 @@ object OlaMapsClient {
         return list
     }
 
+    /**
+     * Fetches road speed limits (in km/h) for sampled route coordinates in a single API call.
+     * Returns pairs of `(coordinate, speedLimitKmh)`. Fails gracefully with empty list.
+     */
+    suspend fun getSpeedLimits(
+        points: List<OlaLatLng>,
+        apiKey: String
+    ): List<Pair<OlaLatLng, Int>> = withContext(Dispatchers.IO) {
+        if (points.isEmpty() || apiKey.isBlank()) return@withContext emptyList()
+        try {
+            // Sample up to 40 evenly spaced points to keep URL length well within limits
+            val maxPts = 40
+            val step = (points.size / maxPts).coerceAtLeast(1)
+            val sampled = points.filterIndexed { index, _ -> index % step == 0 }.take(maxPts)
+            val pointsParam = sampled.joinToString("|") { "${it.latitude},${it.longitude}" }
+            val urlStr = "https://api.olamaps.io/routing/v1/speedLimits" +
+                "?points=${URLEncoder.encode(pointsParam, "UTF-8")}" +
+                "&snapStrategy=snaptoroad" +
+                "&api_key=${URLEncoder.encode(apiKey, "UTF-8")}"
+
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8000
+                readTimeout = 8000
+                requestMethod = "GET"
+                setRequestProperty("Accept", "application/json")
+            }
+            if (conn.responseCode !in 200..299) return@withContext emptyList()
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            conn.disconnect()
+
+            val json = JSONObject(body)
+            val limitsArray = json.optJSONArray("speedLimits") ?: return@withContext emptyList()
+            val result = mutableListOf<Pair<OlaLatLng, Int>>()
+            for (i in 0 until limitsArray.length()) {
+                val item = limitsArray.optJSONObject(i) ?: continue
+                val limit = item.optInt("speedLimit", 0)
+                if (limit > 0 && i < sampled.size) {
+                    result.add(sampled[i] to limit)
+                }
+            }
+            result
+        } catch (e: Exception) {
+            com.kalaiselvan.ride.logs.LogStore.logEvent("OlaMapsClient: getSpeedLimits failed: ${e.message}")
+            emptyList()
+        }
+    }
+
     private fun parseRoute(
         routeObj: JSONObject,
         origin: OlaLatLng,

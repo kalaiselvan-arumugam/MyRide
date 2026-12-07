@@ -304,22 +304,6 @@ fun MapScreen(
         ) {
             // ── TOP SECTION: Search Bar OR Preview Target Header OR Active Guidance HUD ──────────────────
             if (!isFullScreenMap) {
-                if (isNavigating || activeCurveAlert != null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(42.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = activeCurveAlert != null
-                        ) {
-                            activeCurveAlert?.let { curveAlert ->
-                                CurveAheadBanner(alert = curveAlert)
-                            }
-                        }
-                    }
-                }
                 if (isNavigating) {
                     CockpitGuidanceHUD(
                         distanceMeters = distanceToNextTurn,
@@ -467,6 +451,84 @@ fun MapScreen(
                         resetNorthTrigger = resetNorthTrigger,
                         modifier = Modifier.fillMaxSize()
                     )
+
+                    // Curve Ahead Banner Overlay (floats over top of map only when active)
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = activeCurveAlert != null,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 10.dp, start = 12.dp, end = 12.dp)
+                    ) {
+                        activeCurveAlert?.let { curveAlert ->
+                            CurveAheadBanner(alert = curveAlert)
+                        }
+                    }
+
+                    // Speed Limit & Live Motion Speed Floating Circular Pods (Bottom-Start)
+                    val speedLimitKmh by OlaNavEngine.currentSpeedLimitKmh.collectAsState()
+                    val gpsSpeedKmh by OlaNavEngine.currentGpsSpeedKmh.collectAsState()
+                    val liveSpeedKmh = if (telemetryState.isBtConnected && telemetryState.speed > 0f) telemetryState.speed else gpsSpeedKmh
+                    val isMph = userPrefs.speedUnit == SpeedUnit.MPH
+
+                    if (isNavigating) {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            val displayLimitText = speedLimitKmh?.let { limitKmh ->
+                                val v = if (isMph) com.kalaiselvan.ride.utils.UnitConversions.kmhToMph(limitKmh.toFloat()).toInt() else limitKmh
+                                "$v"
+                            } ?: "--"
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                                    .border(3.dp, Color(0xFFE53935), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = displayLimitText,
+                                    color = Color.Black,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+
+                            if (liveSpeedKmh >= 2f) {
+                                val displayLive = if (isMph) com.kalaiselvan.ride.utils.UnitConversions.kmhToMph(liveSpeedKmh).toInt() else liveSpeedKmh.toInt()
+                                val isOverLimit = speedLimitKmh != null && liveSpeedKmh > speedLimitKmh!!
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .neumorphicCircleOuter(blurRadius = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = "$displayLive",
+                                            color = if (isOverLimit) Color(0xFFFF5252) else TextMain,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontFamily = FontFamily.Monospace,
+                                            lineHeight = 13.sp
+                                        )
+                                        Text(
+                                            text = if (isMph) "MPH" else "KM/H",
+                                            color = TextMuted,
+                                            fontSize = 7.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            lineHeight = 7.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     // Tactical Compass, Recenter & Fullscreen Floating Controls
                     Column(
