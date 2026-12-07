@@ -103,6 +103,16 @@ object OlaNavEngine {
     private val _isFullScreenMap = MutableStateFlow(false)
     val isFullScreenMap: StateFlow<Boolean> = _isFullScreenMap.asStateFlow()
 
+    // Road Speed Limit & Live GPS Speed (cached per route, 0 extra calls while riding)
+    private val _currentSpeedLimitKmh = MutableStateFlow<Int?>(null)
+    val currentSpeedLimitKmh: StateFlow<Int?> = _currentSpeedLimitKmh.asStateFlow()
+
+    private val _currentGpsSpeedKmh = MutableStateFlow(0f)
+    val currentGpsSpeedKmh: StateFlow<Float> = _currentGpsSpeedKmh.asStateFlow()
+
+    @Volatile
+    private var cachedRouteSpeedLimits: List<Pair<OlaLatLng, Int>> = emptyList()
+
     fun setFullScreenMap(fullScreen: Boolean) {
         _isFullScreenMap.value = fullScreen
     }
@@ -523,6 +533,11 @@ object OlaNavEngine {
         _currentStepIndex.value = 0
         _isNavigating.value = true
         AudioAlertManager.warmUpTts(context)
+        cachedRouteSpeedLimits = emptyList()
+        _currentSpeedLimitKmh.value = null
+        engineScope.launch {
+            cachedRouteSpeedLimits = OlaMapsClient.getSpeedLimits(route.polyline, apiKey)
+        }
         _hasStartedMoving.value = false
         _isRerouting.value = false
         _isWrongRoute.value = false
@@ -657,6 +672,9 @@ object OlaNavEngine {
         _hasStartedMoving.value = false
         _isRerouting.value = false
         _isWrongRoute.value = false
+        cachedRouteSpeedLimits = emptyList()
+        _currentSpeedLimitKmh.value = null
+        _currentGpsSpeedKmh.value = 0f
         latestTftSnapshot = null
         lastNavWakeLockRenewMs = 0L
         navStartLocation = null
@@ -722,6 +740,21 @@ object OlaNavEngine {
         val route = _currentRoute.value ?: return
         val steps = route.steps
         if (steps.isEmpty()) return
+
+        _currentGpsSpeedKmh.value = if (location.hasSpeed()) (location.speed * 3.6f).coerceAtLeast(0f) else 0f
+        val limits = cachedRouteSpeedLimits
+        if (limits.isNotEmpty()) {
+            var bestLimit: Int? = null
+            var bestDist = Double.MAX_VALUE
+            for ((pt, lim) in limits) {
+                val d = GeoMath.haversineMeters(location.latitude, location.longitude, pt.latitude, pt.longitude)
+                if (d < bestDist) {
+                    bestDist = d
+                    bestLimit = lim
+                }
+            }
+            _currentSpeedLimitKmh.value = if (bestDist <= 300.0) bestLimit else null
+        }
 
         // Periodic WakeLock renewal while navigating actively
         renewNavWakeLock()

@@ -7,7 +7,7 @@
 [![Connectivity](https://img.shields.io/badge/BLE-Bluetooth%205.0%20GATT-0082FC?logo=bluetooth&logoColor=white)](https://www.bluetooth.com)
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen?logo=gradle)](https://github.com/kalaiselvan-a/MyRide)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.0.18-green.svg)](https://github.com/kalaiselvan-a/MyRide/releases)
+[![Release](https://img.shields.io/badge/Release-v1.0.19-green.svg)](https://github.com/kalaiselvan-a/MyRide/releases)
 
 > **Notice**: MyRide is an independent, community-developed companion application for motorcycle riders. It is **not** an official product of, nor affiliated with, Kawasaki Heavy Industries, Ltd., Kawasaki Motors Corp., or any of their regional subsidiaries.
 

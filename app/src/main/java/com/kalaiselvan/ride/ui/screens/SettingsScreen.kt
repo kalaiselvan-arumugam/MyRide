@@ -1047,46 +1047,6 @@ fun SettingsScreen(
                         checked = userPrefs.navigationVoiceEnabled,
                         onCheckedChange = { appPrefs.setNavigationVoiceEnabled(it) }
                     )
-
-                    Divider()
-
-                    SettingToggleRow(
-                        label = "Curve Ahead Alerts",
-                        subtitle = "Speed-aware sharp bend & hairpin cues (headset chime or pocket vibration)",
-                        checked = userPrefs.curveAheadAlert,
-                        onCheckedChange = { appPrefs.setCurveAheadAlert(it) }
-                    )
-
-                    if (userPrefs.curveAheadAlert) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Curve Sensitivity", color = TextMuted, fontSize = 12.sp)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf(1 to "Relaxed", 2 to "Standard", 3 to "Sporty").forEach { (level, name) ->
-                                    val isSelected = userPrefs.curveSensitivity == level
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(if (isSelected) (if (theme.isLight) Color(0xFF00C853) else AccentGreen) else ChipBg)
-                                            .clickable { appPrefs.setCurveSensitivity(level) }
-                                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                                    ) {
-                                        Text(
-                                            text = name,
-                                            color = if (isSelected) (if (theme.isLight) Color.White else Color.Black) else TextMuted,
-                                            fontSize = 11.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
 
                 // ── Navigation Source Dropdown (Gated by turnByTurnNav) ──
@@ -2346,6 +2306,44 @@ fun SettingsScreen(
                                                 fontSize = 11.sp,
                                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                             )
+                                        }
+                                    }
+                                }
+                            }
+
+                            SettingToggleRow(
+                                label = "Curve Ahead Alerts",
+                                subtitle = "Speed-aware sharp bend & hairpin cues (earphones/helmet chime or pocket vibration)",
+                                checked = userPrefs.curveAheadAlert,
+                                onCheckedChange = { appPrefs.setCurveAheadAlert(it) }
+                            )
+
+                            if (userPrefs.curveAheadAlert) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Curve Sensitivity", color = TextMuted, fontSize = 12.sp)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf(1 to "Relaxed", 2 to "Standard", 3 to "Sporty").forEach { (level, name) ->
+                                            val isSelected = userPrefs.curveSensitivity == level
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(if (isSelected) (if (theme.isLight) Color(0xFF00C853) else AccentGreen) else ChipBg)
+                                                    .clickable { appPrefs.setCurveSensitivity(level) }
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            ) {
+                                                Text(
+                                                    text = name,
+                                                    color = if (isSelected) (if (theme.isLight) Color.White else Color.Black) else TextMuted,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                                )
+                                            }
                                         }
                                     }
                                 }
