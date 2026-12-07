@@ -106,7 +106,15 @@ object RideSessionRecorder {
         isRecording = true
     }
 
-    fun addBreadcrumb(lat: Double, lon: Double, speedKmh: Float, lean: Float) {
+    fun addBreadcrumb(
+        lat: Double,
+        lon: Double,
+        speedKmh: Float,
+        lean: Float,
+        wheelie: Float = 0f,
+        stoppie: Float = 0f,
+        gForce: Float = 0f
+    ) {
         if (!isRecording) return
         if (lat == 0.0 && lon == 0.0) return
 
@@ -120,7 +128,10 @@ object RideSessionRecorder {
             lon = lon,
             speedKmh = speedKmh,
             leanAngle = lean,
-            timestamp = now
+            timestamp = now,
+            wheelie = wheelie,
+            stoppie = stoppie,
+            gForce = gForce
         )
         synchronized(activeBreadcrumbs) {
             activeBreadcrumbs.add(bc)

@@ -294,7 +294,10 @@ class TelemetryEngine private constructor(
                 lat = loc.latitude,
                 lon = loc.longitude,
                 speedKmh = liveSpeed,
-                lean = leanAngle
+                lean = leanAngle,
+                wheelie = _state.value.sessionMaxWheelie,
+                stoppie = _state.value.sessionMaxStoppie,
+                gForce = _state.value.gForce
             )
         }
     }
