@@ -7,7 +7,7 @@
 [![Connectivity](https://img.shields.io/badge/BLE-Bluetooth%205.0%20GATT-0082FC?logo=bluetooth&logoColor=white)](https://www.bluetooth.com)
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen?logo=gradle)](https://github.com/kalaiselvan-a/MyRide)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.0.19-green.svg)](https://github.com/kalaiselvan-a/MyRide/releases)
+[![Release](https://img.shields.io/badge/Release-v1.0.20-green.svg)](https://github.com/kalaiselvan-a/MyRide/releases)
 
 > **Notice**: MyRide is an independent, community-developed companion application for motorcycle riders. It is **not** an official product of, nor affiliated with, Kawasaki Heavy Industries, Ltd., Kawasaki Motors Corp., or any of their regional subsidiaries.
 
@@ -292,6 +292,7 @@ MyRide delivers turn directions directly to your motorcycle's TFT instrument clu
    * Recent destination quick-start list.
    * Multi-route calculation displaying primary and alternate routes with ETA and distance.
    * Automatic TFT streaming: maneuver arrows and distance countdowns are generated directly from in-app GPS without third-party dependencies.
+   * **Road Speed Limit & Live Speed HUD**: Fetches road speed limits once per route via the Ola Maps `speedLimits` API and caches them locally; during active navigation, displays a circular speed-limit sign and an in-motion live speed pod (`KM/H` / `MPH`, highlighted red when exceeding the limit).
 
 ### Speed-Aware Curve Ahead Alerts
 When navigating with Ola Maps, MyRide analyzes the fetched `overview=full` route polyline locally (with zero extra API calls) to detect upcoming **Moderate**, **Sharp**, and **Hairpin** bends:
@@ -299,7 +300,7 @@ When navigating with Ola Maps, MyRide analyzes the fetched `overview=full` route
 * **Headset & Pocket Modes**:
   * **Earphones / Helmet Connected (Bluetooth / Wired / USB-C)**: When **Enable Audio Alerts** is ON, plays either spoken `TextToSpeech` (pre-warmed on navigation start) or synthesized stereo chimes (**SETTINGS → COCKPIT AUDIO ALERTS → Navigation & Curve Alerts: TTS / Chimes**) for both Turn-by-Turn Navigation and Curve Ahead alerts.
   * **No Earphones / Helmet (Pocket / Bar-Mounted)**: Suppresses speaker audio (SOS/Crash buzzer remains unaffected) and triggers distinct heavy vibration patterns in-pocket.
-* **Glanceable Map HUD & Settings**: Displays a fixed-height directional banner with distance countdown on the Map screen, and supports **Relaxed / Standard / Sporty** sensitivity in **SETTINGS → Turn-by-Turn Navigation**.
+* **Glanceable Map HUD & Settings**: Displays a floating directional banner with distance countdown over the map when a curve alert is active, and supports **Relaxed / Standard / Sporty** sensitivity in **SETTINGS → COCKPIT AUDIO ALERTS**.
 
 ### Option B: External Map Mirroring (Google Maps, Waze, HERE WeGo)
 1. In **SETTINGS**, set Navigation Source to **External Map (Google Maps, Waze, HERE)**.
