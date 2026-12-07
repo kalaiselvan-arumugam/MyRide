@@ -11,7 +11,10 @@ data class RideBreadcrumb(
     val lon: Double,
     val speedKmh: Float,
     val leanAngle: Float,
-    val timestamp: Long
+    val timestamp: Long,
+    val wheelie: Float = 0f,
+    val stoppie: Float = 0f,
+    val gForce: Float = 0f
 ) {
     fun toJsonObject(): JSONObject = JSONObject().apply {
         put("lat", lat)
@@ -19,6 +22,9 @@ data class RideBreadcrumb(
         put("speed", speedKmh.toDouble())
         put("lean", leanAngle.toDouble())
         put("ts", timestamp)
+        put("wheelie", wheelie.toDouble())
+        put("stoppie", stoppie.toDouble())
+        put("gForce", gForce.toDouble())
     }
 
     companion object {
@@ -28,7 +34,10 @@ data class RideBreadcrumb(
                 lon = json.optDouble("lon", 0.0),
                 speedKmh = json.optDouble("speed", 0.0).toFloat(),
                 leanAngle = json.optDouble("lean", 0.0).toFloat(),
-                timestamp = json.optLong("ts", 0L)
+                timestamp = json.optLong("ts", 0L),
+                wheelie = json.optDouble("wheelie", 0.0).toFloat(),
+                stoppie = json.optDouble("stoppie", 0.0).toFloat(),
+                gForce = json.optDouble("gForce", 0.0).toFloat()
             )
         }
     }

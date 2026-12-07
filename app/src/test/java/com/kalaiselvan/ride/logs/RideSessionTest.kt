@@ -73,6 +73,30 @@ class RideSessionTest {
     }
 
     @Test
+    fun testBreadcrumbWheelieStoppieGForceRoundTripAndLegacyFallback() {
+        val bc = RideBreadcrumb(
+            lat = 12.971,
+            lon = 77.594,
+            speedKmh = 65f,
+            leanAngle = -22.5f,
+            timestamp = 1700000000000L,
+            wheelie = 4.5f,
+            stoppie = 1.2f,
+            gForce = 0.85f
+        )
+        val roundTrip = RideBreadcrumb.fromJsonObject(bc.toJsonObject())
+        assertEquals(4.5f, roundTrip.wheelie, 0.01f)
+        assertEquals(1.2f, roundTrip.stoppie, 0.01f)
+        assertEquals(0.85f, roundTrip.gForce, 0.01f)
+
+        val legacyJson = org.json.JSONObject("""{"lat":12.971,"lon":77.594,"speed":40.0,"lean":10.0,"ts":1700000000000}""")
+        val legacy = RideBreadcrumb.fromJsonObject(legacyJson)
+        assertEquals(0f, legacy.wheelie, 0.01f)
+        assertEquals(0f, legacy.stoppie, 0.01f)
+        assertEquals(0f, legacy.gForce, 0.01f)
+    }
+
+    @Test
     fun testRideSessionRecorderFlow() {
         RideSessionRecorder.clearCompletedSessions()
 
