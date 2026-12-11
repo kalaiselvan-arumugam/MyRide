@@ -19,12 +19,15 @@ import com.kalaiselvan.ride.navigation.ActiveCurveAlert
 import com.kalaiselvan.ride.navigation.CurveAlertLevel
 import com.kalaiselvan.ride.navigation.CurveDirection
 import com.kalaiselvan.ride.navigation.CurveSeverity
+import com.kalaiselvan.ride.preferences.AppPreferences
+import com.kalaiselvan.ride.preferences.SpeedUnit
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
@@ -444,10 +447,23 @@ object AudioAlertManager {
         abandonAudioFocusIfIdle()
     }
 
-    fun formatCurveTtsPhrase(alert: ActiveCurveAlert): String {
+    fun formatCurveTtsPhrase(alert: ActiveCurveAlert, speedUnit: SpeedUnit = SpeedUnit.KMH): String {
         val dir = if (alert.direction == CurveDirection.LEFT) "left" else "right"
         val roundedDist = ((alert.distanceMeters + 5) / 10) * 10
-        val distPart = if (roundedDist <= 15) "ahead" else "in $roundedDist meters"
+        val distPart = if (roundedDist <= 15) {
+            "ahead"
+        } else if (speedUnit == SpeedUnit.MPH) {
+            val roundedFeet = (((alert.distanceMeters / 0.3048).roundToInt() + 25) / 50) * 50
+            if (roundedFeet >= 1320) {
+                val miles = (alert.distanceMeters / 1609.344).coerceAtLeast(0.25)
+                val roundedMiles = (miles * 10.0).roundToInt() / 10.0
+                if (roundedMiles == 1.0) "in 1 mile" else "in $roundedMiles miles"
+            } else {
+                "in ${roundedFeet.coerceAtLeast(50)} feet"
+            }
+        } else {
+            "in $roundedDist meters"
+        }
         val base = when (alert.severity) {
             CurveSeverity.HAIRPIN -> "Hairpin $dir $distPart"
             CurveSeverity.SHARP -> "Sharp $dir curve $distPart"
@@ -625,7 +641,8 @@ object AudioAlertManager {
             LogStore.logEvent("AudioAlertManager: dropped=queue-full curveId=${alert.curveId}")
             return
         }
-        val phrase = formatCurveTtsPhrase(alert)
+        val speedUnit = AppPreferences.getInstance(context).userPreferences.value.speedUnit
+        val phrase = formatCurveTtsPhrase(alert, speedUnit)
         ensureTts(
             context = context,
             onReady = { engine ->

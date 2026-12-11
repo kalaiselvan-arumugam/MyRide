@@ -16,6 +16,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
 import com.kalaiselvan.ride.bluetooth.BikeGattManager
+import com.kalaiselvan.ride.bluetooth.CallStateResolver
 import com.kalaiselvan.ride.logs.LogStore
 import com.kalaiselvan.ride.preferences.AppPreferences
 import com.kalaiselvan.ride.preferences.NavSource
@@ -148,6 +149,7 @@ open class BikeNotificationListenerService : NotificationListenerService() {
         }
 
         private var pendingClearJob: kotlinx.coroutines.Job? = null
+        private var lastRebindAtMs = 0L
         private val serviceScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.SupervisorJob())
 
         private fun scheduleDelayedClearNavigation(service: BikeNotificationListenerService, reason: String) {
@@ -202,6 +204,17 @@ open class BikeNotificationListenerService : NotificationListenerService() {
             persistCachedNavToDisk(context, null)
         }
 
+        /** Reads the real notification list again and drops call keys that no longer exist. */
+        fun resyncCallKeysFromSystem() {
+            val svc = instance ?: return
+            try {
+                val prefs = AppPreferences.getInstance(svc).userPreferences.value
+                svc.rebuildActiveCallKeys(svc.activeNotifications ?: emptyArray(), prefs.callNotifications)
+            } catch (e: Exception) {
+                LogStore.logError("NotifListener", "Call key resync failed: ${e.message}", e)
+            }
+        }
+
         fun syncActiveNotificationsToBike() {
             val svc = instance ?: return
             try {
@@ -218,15 +231,18 @@ open class BikeNotificationListenerService : NotificationListenerService() {
                     if (hadStale) {
                         LogStore.logEvent("Cleared stale cached external navigation (no active Maps notification)")
                     }
-                    // Always ensure TFT clears any residual turn arrow on connect if no nav is active
-                    BikeGattManager.instance?.sendNavigationClear()
+                    // Ensure the TFT clears any residual turn arrow on connect if no nav is active,
+                    // but never during a call: that would wipe the TFT call screen.
+                    if (BikeGattManager.instance?.isPhoneCallOngoing() != true) {
+                        BikeGattManager.instance?.sendNavigationClear()
+                    }
                 }
 
                 for (sbn in activeNotifs) {
                     svc.onNotificationPosted(sbn)
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Error syncing active notifications to bike: ${e.message}")
+                LogStore.logError("NotifListener", "Error syncing active notifications to bike: ${e.message}", e)
             }
         }
     }
@@ -242,6 +258,10 @@ open class BikeNotificationListenerService : NotificationListenerService() {
                 prefs.navSource == NavSource.DEFAULT_MAP &&
                 activeNotifs.any { isMapsPackage(it.packageName) && isNavigationNotification(it) }
 
+            // Rebuild call tracking from the real notification list. A key left over from a call
+            // that ended while the listener was dead would block TFT navigation forever.
+            rebuildActiveCallKeys(activeNotifs, prefs.callNotifications)
+
             if (hasActiveMapsNav) {
                 restoreCachedNavFromDisk(this)
             } else {
@@ -256,18 +276,42 @@ open class BikeNotificationListenerService : NotificationListenerService() {
                 onNotificationPosted(sbn)
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Error checking active notifications on connect: ${e.message}")
+            LogStore.logError("NotifListener", "Error checking active notifications on connect: ${e.message}", e)
         }
+    }
+
+    /** Keeps the call keys in step with the real notification list. */
+    private fun rebuildActiveCallKeys(
+        activeNotifs: Array<StatusBarNotification>,
+        callNotificationsEnabled: Boolean
+    ) {
+        val set = activeKeys.computeIfAbsent(TYPE_CALL) { java.util.concurrent.ConcurrentHashMap.newKeySet() }
+        set.clear()
+        if (callNotificationsEnabled) {
+            for (n in activeNotifs) {
+                if (categorizeNotification(n) == TYPE_CALL) {
+                    set.add(n.key ?: "${n.packageName}|${n.id}")
+                }
+            }
+        }
+        LogStore.logEvent("Active call keys rebuilt: ${set.size} call notification(s)")
     }
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         if (instance === this) instance = null
         LogStore.logEvent("BikeNotificationListenerService DISCONNECTED. Rebinding...")
-        try {
-            requestRebind(ComponentName(this, BikeNotificationListenerService::class.java))
-        } catch (e: Exception) {
-            Log.e(TAG, "Rebind failed: ${e.message}")
+        // Back off: a rebind that fails at once can loop and drain the battery.
+        val now = android.os.SystemClock.elapsedRealtime()
+        val waitMs = if (now - lastRebindAtMs < 5000L) 5000L else 500L
+        lastRebindAtMs = now
+        serviceScope.launch {
+            kotlinx.coroutines.delay(waitMs)
+            try {
+                requestRebind(ComponentName(this@BikeNotificationListenerService, BikeNotificationListenerService::class.java))
+            } catch (e: Exception) {
+                LogStore.logError("NotifListener", "Rebind failed: ${e.message}", e)
+            }
         }
     }
 
@@ -290,17 +334,46 @@ open class BikeNotificationListenerService : NotificationListenerService() {
                 (pkg.contains("phone") && !pkg.contains("google.android.apps.photos"))) &&
                 !isMissedCall
 
-        if (isCallCategory || isDialer) {
-            return TYPE_CALL
-        }
-
-        if (pkg.contains("whatsapp") && (isCallCategory || (notif.flags and Notification.FLAG_ONGOING_EVENT) != 0)) {
-            return TYPE_CALL
-        }
-
         val isMsgCategory = Notification.CATEGORY_MESSAGE == cat ||
                 Notification.CATEGORY_EMAIL == cat ||
                 Notification.CATEGORY_SOCIAL == cat
+        val isOngoingFlag = sbn.isOngoing || (notif.flags and Notification.FLAG_ONGOING_EVENT) != 0
+        val isCallCandidate = isCallCategory ||
+                (isDialer && !isMsgCategory) ||
+                (pkg.contains("whatsapp") && !isMsgCategory && notif.fullScreenIntent != null)
+
+        // Only a REAL call counts. A finished-call notice ("Call ended") is also category CALL on
+        // many phones, and counting it keeps the TFT on the call screen after the call.
+        // A live call is ongoing, shows a full-screen intent, or the phone audio is in call mode.
+        if (isCallCandidate) {
+            val extras = notif.extras
+            val combinedText = listOf(
+                extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+                extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+                extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
+                extras?.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString()
+            ).filterNotNull().joinToString(" ")
+            val looksLive = !CallStateResolver.isFinishedCallNoticeText(combinedText) &&
+                CallStateResolver.isLiveCallNotice(
+                    ongoing = isOngoingFlag,
+                    fullScreen = notif.fullScreenIntent != null,
+                    audioInCall = isCallInProgress(this)
+                )
+            if (looksLive) {
+                return TYPE_CALL
+            }
+            if (isCallCategory || CallStateResolver.isFinishedCallNoticeText(combinedText)) {
+                LogStore.logDebug(
+                    "NotifListener",
+                    "Ignoring non-live call notice from $pkg (cat=$cat flags=0x${Integer.toHexString(notif.flags)})"
+                )
+                return 0
+            }
+            // Otherwise fall through so SMS/chat messages from multi-purpose apps still trigger TYPE_MAIL.
+        }
+
+        if (isMissedCall) return 0
+
         val isMailPkg = MAIL_PACKAGES.any { pkg.contains(it) } ||
                 pkg.contains("mms") ||
                 pkg.contains("messaging")
@@ -361,6 +434,26 @@ open class BikeNotificationListenerService : NotificationListenerService() {
         val notifKey = sbnNotNull.key ?: "${pkg}|${sbnNotNull.id}"
 
         val categoryType = categorizeNotification(sbnNotNull)
+
+        if (categoryType != TYPE_CALL) {
+            val callSet = activeKeys[TYPE_CALL]
+            if (callSet != null && callSet.remove(notifKey) && callSet.isEmpty()) {
+                if (BikeGattManager.instance?.isSystemCallOngoing() != true && !isCallInProgress(this)) {
+                    LogStore.logEvent("TFT Call alert cleared on update ($pkg)")
+                    BikeGattManager.instance?.sendNotification(TYPE_CALL, STATUS_REMOVED)
+                    if (!com.kalaiselvan.ride.navigation.OlaNavEngine.isNavigating.value) {
+                        try {
+                            activeNotifications?.firstOrNull { isMapsPackage(it.packageName) && isNavigationNotification(it) }?.let {
+                                handleMapsNotification(it)
+                            }
+                        } catch (_: Exception) {}
+                    }
+                }
+            }
+        }
+        if (categoryType != TYPE_MAIL) {
+            activeKeys[TYPE_MAIL]?.remove(notifKey)
+        }
 
         if (categoryType == TYPE_CALL && prefs.callNotifications) {
             val set = activeKeys.computeIfAbsent(TYPE_CALL) { java.util.concurrent.ConcurrentHashMap.newKeySet() }
@@ -426,7 +519,13 @@ open class BikeNotificationListenerService : NotificationListenerService() {
                     }
 
                     val appNames = formatConflictAppNames(activeNavApps)
-                    val notif = Notification.Builder(this, channelId)
+                    val builder = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                        Notification.Builder(this, channelId)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        Notification.Builder(this)
+                    }
+                    val notif = builder
                         .setSmallIcon(android.R.drawable.ic_dialog_alert)
                         .setContentTitle("Multiple Navigation Apps Active")
                         .setContentText("$appNames are both navigating. Stop one to avoid TFT flickering.")
@@ -449,7 +548,7 @@ open class BikeNotificationListenerService : NotificationListenerService() {
                 lastConflictPackages = emptySet()
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Error checking nav app conflict: ${e.message}")
+            LogStore.logError("NotifListener", "Error checking nav app conflict: ${e.message}", e)
         }
     }
 
@@ -673,12 +772,14 @@ open class BikeNotificationListenerService : NotificationListenerService() {
 
             if (gatt == null) {
                 LogStore.logEvent("Nav Update cached for connect: BikeGattManager is null (bike not connected yet)")
+            } else if (gatt.isPhoneCallOngoing()) {
+                // Do not overwrite the TFT call screen. The cached turn is resent when the call ends.
+                LogStore.logEvent("Nav Update cached during an active call: will resend after the call")
             } else {
                 gatt.sendNavigationData(mode, maneuverIcon, distToSend, unit, instruction = instruction)
             }
         } catch (e: Throwable) {
-            LogStore.logEvent("handleMapsNotification error: ${e.javaClass.simpleName}: ${e.message}")
-            Log.e(TAG, "Maps processing error", e)
+            LogStore.logError("NotifListener", "handleMapsNotification error: ${e.javaClass.simpleName}: ${e.message}", e)
         }
     }
 
@@ -707,7 +808,7 @@ open class BikeNotificationListenerService : NotificationListenerService() {
                                 handleMapsNotification(it)
                             }
                         } catch (e: Exception) {
-                            Log.e(TAG, "Post-call activeNotifications rescan failed: ${e.message}")
+                            LogStore.logError("NotifListener", "Post-call activeNotifications rescan failed: ${e.message}", e)
                         }
                     }
                 }

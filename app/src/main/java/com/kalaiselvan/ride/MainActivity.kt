@@ -153,7 +153,7 @@ class MainActivity : ComponentActivity() {
             NotificationListenerService.requestRebind(component1)
             LogStore.logEvent("MainActivity: Requested rebind for BikeNotificationListenerService")
         } catch (e: Exception) {
-            Log.e("MainActivity", "requestRebind failed: ${e.message}")
+            LogStore.logError("MainActivity", "requestRebind failed: ${e.message}", e)
         }
         // Ensure telemetry and compass sensors are active on resume
         val engine = com.kalaiselvan.ride.telemetry.TelemetryEngine.getInstance(applicationContext)
@@ -204,7 +204,7 @@ class MainActivity : ComponentActivity() {
                 NotificationListenerService.requestRebind(ComponentName(this, BikeNotificationListenerService::class.java))
             }
         } catch (e: Exception) {
-            Log.e("MainActivity", "Failed checking notification listener access: ${e.message}")
+            LogStore.logError("MainActivity", "Failed checking notification listener access: ${e.message}", e)
         }
     }
 
@@ -217,7 +217,7 @@ class MainActivity : ComponentActivity() {
                 NotificationListenerService.requestRebind(ComponentName(this, BikeNotificationListenerService::class.java))
             }
         } catch (e: Exception) {
-            Log.e("MainActivity", "Failed launching notification listener settings: ${e.message}")
+            LogStore.logError("MainActivity", "Failed launching notification listener settings: ${e.message}", e)
         }
     }
 
@@ -231,7 +231,7 @@ class MainActivity : ComponentActivity() {
                 batteryOptLauncher.launch(intent)
                 return
             } catch (e: Exception) {
-                Log.e("MainActivity", "Failed to launch battery opt request: ${e.message}")
+                LogStore.logError("MainActivity", "Failed to launch battery opt request: ${e.message}", e)
             }
         }
         requestNotificationListenerAccess()

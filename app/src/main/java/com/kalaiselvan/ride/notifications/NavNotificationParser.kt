@@ -242,7 +242,12 @@ object NavNotificationParser {
         val matcher = DISTANCE_REGEX.matcher(normalized)
         if (!matcher.find()) return Pair(0, "")
 
-        val numRaw = matcher.group(1)?.replace(',', '.') ?: return Pair(0, "")
+        val rawToken = matcher.group(1) ?: return Pair(0, "")
+        val numRaw = if (Regex("""^\d{1,3}(,\d{3})+$""").matches(rawToken)) {
+            rawToken.replace(",", "")
+        } else {
+            rawToken.replace(',', '.')
+        }
         val unitRaw = matcher.group(2)?.lowercase(Locale.ROOT) ?: ""
         val value = numRaw.toDoubleOrNull() ?: return Pair(0, "")
 

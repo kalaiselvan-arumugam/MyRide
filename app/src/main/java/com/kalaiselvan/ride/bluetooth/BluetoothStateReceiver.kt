@@ -39,7 +39,7 @@ class BluetoothStateReceiver : BroadcastReceiver() {
                 // Verify the broadcast comes strictly from our own PendingIntent (package + unforgeable per-process token)
                 val senderPackage = intent.`package` ?: intent.component?.packageName
                 val token = intent.getStringExtra(BackgroundBleScanner.EXTRA_SCAN_TOKEN)
-                if (senderPackage != context.packageName || token != BackgroundBleScanner.scanToken) {
+                if (senderPackage != context.packageName || token != BackgroundBleScanner.getScanToken(context)) {
                     LogStore.logEvent("BluetoothStateReceiver: Rejected unauthorized external BLE broadcast from ${senderPackage ?: "unknown"}")
                     return
                 }
@@ -162,8 +162,11 @@ class BluetoothStateReceiver : BroadcastReceiver() {
                 }
                 com.kalaiselvan.ride.maintenance.MaintenanceReminderNotifier.scheduleNextDateAlarm(context)
                 com.kalaiselvan.ride.maintenance.MaintenanceReminderNotifier.checkDailyDateTrigger(context)
-                com.kalaiselvan.ride.backup.BackupScheduler.checkAndRunScheduledBackup(context)
+                val bootPendingResult = goAsync()
                 com.kalaiselvan.ride.backup.BackupScheduler.scheduleNextBackup(context)
+                com.kalaiselvan.ride.backup.BackupScheduler.checkAndRunScheduledBackup(context) {
+                    try { bootPendingResult.finish() } catch (_: Exception) {}
+                }
             }
         }
     }

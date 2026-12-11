@@ -634,12 +634,13 @@ private fun RideLogCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         // Fullscreen Icon
+                        val fsIconColor = TextMain
                         Canvas(modifier = Modifier.size(10.dp)) {
                             val w = size.width
                             val h = size.height
                             val arm = 3.dp.toPx()
                             val strokeW = 1.5.dp.toPx()
-                            val c = Color.White
+                            val c = fsIconColor
                             // Top-left
                             drawLine(c, Offset(0f, 0f), Offset(arm, 0f), strokeW)
                             drawLine(c, Offset(0f, 0f), Offset(0f, arm), strokeW)
@@ -752,7 +753,7 @@ private fun RideLogCard(
                             session.avgFuelMileage
                         }
                         DashSummaryTile(
-                            value = String.format(Locale.US, "%.1f", avgFuelDisplay),
+                            value = if (avgFuelDisplay > 0f) String.format(Locale.US, "%.1f", avgFuelDisplay) else "--",
                             label = if (speedUnit == SpeedUnit.MPH) "MPG" else "KM/L"
                         )
                     }

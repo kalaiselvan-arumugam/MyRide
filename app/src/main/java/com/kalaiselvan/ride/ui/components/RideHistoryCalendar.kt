@@ -218,13 +218,14 @@ fun RideHistoryCalendar(
                             },
                         contentAlignment = Alignment.Center
                     ) {
+                        val chevronColor = TextMain
                         Canvas(modifier = Modifier.size(8.dp)) {
                             val p = Path().apply {
                                 moveTo(size.width * 0.75f, 0f)
                                 lineTo(size.width * 0.25f, size.height * 0.5f)
                                 lineTo(size.width * 0.75f, size.height)
                             }
-                            drawPath(p, color = Color.White, style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                            drawPath(p, color = chevronColor, style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
                         }
                     }
 
@@ -248,13 +249,14 @@ fun RideHistoryCalendar(
                             },
                         contentAlignment = Alignment.Center
                     ) {
+                        val nextChevronColor = TextMain
                         Canvas(modifier = Modifier.size(8.dp)) {
                             val p = Path().apply {
                                 moveTo(size.width * 0.25f, 0f)
                                 lineTo(size.width * 0.75f, size.height * 0.5f)
                                 lineTo(size.width * 0.25f, size.height)
                             }
-                            drawPath(p, color = Color.White, style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                            drawPath(p, color = nextChevronColor, style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
                         }
                     }
                 }

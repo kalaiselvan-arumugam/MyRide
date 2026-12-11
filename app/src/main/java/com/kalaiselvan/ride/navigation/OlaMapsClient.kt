@@ -346,6 +346,70 @@ object OlaMapsClient {
     }
 
     /**
+     * Fetches road speed limits (in km/h) for a rolling window starting at [startDistMeters]
+     * (default 20 km ahead, sampled every ~500 m, max 40 points per call).
+     * Returns pairs of `(routeCumulativeDistMeters, speedLimitKmh)`.
+     */
+    suspend fun getSpeedLimitsForWindow(
+        points: List<OlaLatLng>,
+        cumDistances: DoubleArray,
+        startDistMeters: Double,
+        windowMeters: Double = 20_000.0,
+        apiKey: String
+    ): List<Pair<Double, Int>> = withContext(Dispatchers.IO) {
+        if (points.isEmpty() || cumDistances.size != points.size || apiKey.isBlank()) {
+            return@withContext emptyList()
+        }
+        try {
+            val endDist = startDistMeters + windowMeters
+            val sampled = mutableListOf<Pair<Double, OlaLatLng>>()
+            var nextSampleAt = startDistMeters
+            for (i in points.indices) {
+                val d = cumDistances[i]
+                if (d < startDistMeters) continue
+                if (d > endDist) break
+                if (d >= nextSampleAt || sampled.isEmpty()) {
+                    sampled.add(d to points[i])
+                    nextSampleAt = d + 500.0
+                    if (sampled.size >= 40) break
+                }
+            }
+            if (sampled.isEmpty()) return@withContext emptyList()
+
+            val pointsParam = sampled.joinToString("|") { "${it.second.latitude},${it.second.longitude}" }
+            val urlStr = "https://api.olamaps.io/routing/v1/speedLimits" +
+                "?points=${URLEncoder.encode(pointsParam, "UTF-8")}" +
+                "&snapStrategy=snaptoroad" +
+                "&api_key=${URLEncoder.encode(apiKey, "UTF-8")}"
+
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8000
+                readTimeout = 8000
+                requestMethod = "GET"
+                setRequestProperty("Accept", "application/json")
+            }
+            if (conn.responseCode !in 200..299) return@withContext emptyList()
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            conn.disconnect()
+
+            val json = JSONObject(body)
+            val limitsArray = json.optJSONArray("speedLimits") ?: return@withContext emptyList()
+            val result = mutableListOf<Pair<Double, Int>>()
+            for (i in 0 until limitsArray.length()) {
+                val item = limitsArray.optJSONObject(i) ?: continue
+                val limit = item.optInt("speedLimit", 0)
+                if (limit > 0 && i < sampled.size) {
+                    result.add(sampled[i].first to limit)
+                }
+            }
+            result
+        } catch (e: Exception) {
+            com.kalaiselvan.ride.logs.LogStore.logEvent("OlaMapsClient: getSpeedLimitsForWindow failed: ${e.message}")
+            emptyList()
+        }
+    }
+
+    /**
      * Fetches road speed limits (in km/h) for sampled route coordinates in a single API call.
      * Returns pairs of `(coordinate, speedLimitKmh)`. Fails gracefully with empty list.
      */
@@ -576,8 +640,8 @@ object OlaMapsClient {
         val cleanMod = (modifier ?: "").lowercase().trim()
         val cleanInst = instruction.lowercase()
 
-        // 1. Arrival
-        if (cleanType == "arrive" || cleanInst.contains("arrive") || cleanInst.contains("destination")) {
+        // 1. Arrival (avoid false positives when a mid-route instruction merely mentions "destination")
+        if (cleanType == "arrive" || cleanInst.startsWith("arrive") || cleanInst.contains("you have arrived")) {
             return 43
         }
 
@@ -699,6 +763,10 @@ object OlaMapsClient {
 
         val responseCode = conn.responseCode
         val stream = if (responseCode in 200..299) conn.inputStream else conn.errorStream
+        if (stream == null) {
+            conn.disconnect()
+            throw IllegalStateException("HTTP $responseCode from Ola Maps (empty body)")
+        }
         val reader = BufferedReader(InputStreamReader(stream))
         val sb = StringBuilder()
         var line: String?
@@ -738,6 +806,10 @@ object OlaMapsClient {
 
         val responseCode = conn.responseCode
         val stream = if (responseCode in 200..299) conn.inputStream else conn.errorStream
+        if (stream == null) {
+            conn.disconnect()
+            throw IllegalStateException("HTTP $responseCode from Ola Maps (empty body)")
+        }
         val reader = BufferedReader(InputStreamReader(stream))
         val sb = StringBuilder()
         var line: String?

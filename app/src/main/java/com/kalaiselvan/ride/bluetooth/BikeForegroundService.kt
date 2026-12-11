@@ -57,7 +57,15 @@ class BikeForegroundService : Service() {
         fun promoteLocationTypeIfEligible(context: Context) {
             val svc = instance ?: return
             val engine = com.kalaiselvan.ride.telemetry.TelemetryEngine.getInstance(context)
-            if (isRunning && !hasLocationType && engine.isUiForeground) {
+            val hasBgLocation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    context,
+                    android.Manifest.permission.ACCESS_BACKGROUND_LOCATION
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            } else {
+                true
+            }
+            if (isRunning && !hasLocationType && (engine.isUiForeground || hasBgLocation)) {
                 svc.promoteToFullForegroundTypes()
             }
         }
@@ -76,7 +84,8 @@ class BikeForegroundService : Service() {
                 return
             }
             val engine = com.kalaiselvan.ride.telemetry.TelemetryEngine.getInstance(context)
-            val isConnectingAllowed = allowConnecting && (engine.state.value.isBtConnecting || engine.isActivelyReconnecting())
+            val isConnectingAllowed = allowConnecting &&
+                (engine.state.value.isBtConnecting || engine.isActivelyReconnecting() || engine.isSlowRecoveryArmed())
             if (!engine.state.value.isBtConnected && !engine.state.value.isNavActive && !isConnectingAllowed) {
                 // Do not start foreground service / show notification while completely idle/disconnected
                 return
@@ -144,7 +153,7 @@ class BikeForegroundService : Service() {
             startForegroundSafely(initialNotif)
         } catch (e: Exception) {
             LogStore.logEvent("BikeForegroundService startForeground in onCreate failed: ${e.message}")
-            android.util.Log.e("BikeFGS", "startForeground failed in onCreate; stopping service to prevent watchdog kill", e)
+            LogStore.logError("BikeFGS", "startForeground failed in onCreate; stopping service to prevent watchdog kill", e)
             stopSelf()
             return
         }
@@ -258,7 +267,7 @@ class BikeForegroundService : Service() {
                 try {
                     startForegroundSafely(notif)
                 } catch (e: Exception) {
-                    android.util.Log.e("BikeFGS", "Failed to start foreground in onStartCommand; stopping self", e)
+                    LogStore.logError("BikeFGS", "Failed to start foreground in onStartCommand; stopping self", e)
                     LogStore.logEvent("BikeForegroundService startForeground in onStartCommand failed: ${e.message}")
                     stopSelf()
                     return START_NOT_STICKY

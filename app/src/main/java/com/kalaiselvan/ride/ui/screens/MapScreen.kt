@@ -137,11 +137,17 @@ fun MapScreen(
 
     // Permission launcher for Location
     var pendingStartAfterPermission by remember { mutableStateOf(false) }
+    var awaitingSharedLocationRetry by remember { mutableStateOf(false) }
+    var sharedLocationRetryNonce by remember { mutableIntStateOf(0) }
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
         val fineGranted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
         if (fineGranted) {
+            if (awaitingSharedLocationRetry && pendingSharedLocation != null) {
+                awaitingSharedLocationRetry = false
+                sharedLocationRetryNonce++
+            }
             val routeToStart = previewRoute
             if (pendingStartAfterPermission && routeToStart != null) {
                 pendingStartAfterPermission = false
@@ -157,24 +163,45 @@ fun MapScreen(
                 )
             }
         } else {
+            awaitingSharedLocationRetry = false
             Toast.makeText(context, "Location permission is required for navigation", Toast.LENGTH_LONG).show()
         }
     }
 
+    val mapLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(mapLifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME &&
+                awaitingSharedLocationRetry &&
+                pendingSharedLocation != null &&
+                OlaNavEngine.isLocationServiceEnabled(context) &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            ) {
+                awaitingSharedLocationRetry = false
+                sharedLocationRetryNonce++
+            }
+        }
+        mapLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { mapLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     // Keep GPS updates active while on Map tab so rider coordinates and 'find me' are immediate
     DisposableEffect(Unit) {
+        OlaNavEngine.setMapScreenVisible(true)
         OlaNavEngine.startLocationUpdates(context)
         onDispose {
+            OlaNavEngine.setMapScreenVisible(false)
             OlaNavEngine.stopLocationUpdatesIfNotNavigating()
         }
     }
 
     // Automatically process incoming shared locations (WhatsApp, Google Maps, HERE WeGo, Waze, etc.)
-    LaunchedEffect(pendingSharedLocation) {
+    LaunchedEffect(pendingSharedLocation, sharedLocationRetryNonce) {
         val destination = pendingSharedLocation ?: return@LaunchedEffect
 
         // 1. Check if location services (GPS) are turned ON
         if (!OlaNavEngine.isLocationServiceEnabled(context)) {
+            awaitingSharedLocationRetry = true
             showGpsDisabledDialog = true
             return@LaunchedEffect
         }
@@ -185,6 +212,7 @@ fun MapScreen(
             Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasPermission) {
+            awaitingSharedLocationRetry = true
             locationPermissionLauncher.launch(
                 arrayOf(
                     Manifest.permission.ACCESS_FINE_LOCATION,
@@ -193,6 +221,7 @@ fun MapScreen(
             )
             return@LaunchedEffect
         }
+        awaitingSharedLocationRetry = false
 
         // 3. Acquire fresh, high-accuracy GPS fix before calculating route
         isAcquiringGpsForSharedLocation = true
@@ -460,7 +489,7 @@ fun MapScreen(
                             .padding(top = 10.dp, start = 12.dp, end = 12.dp)
                     ) {
                         activeCurveAlert?.let { curveAlert ->
-                            CurveAheadBanner(alert = curveAlert)
+                            CurveAheadBanner(alert = curveAlert, speedUnit = userPrefs.speedUnit)
                         }
                     }
 
@@ -723,6 +752,38 @@ fun MapScreen(
                         .fillMaxWidth()
                         .weight(1f)
                 ) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        val activeError = searchError
+                        if (!isCalculatingRoute && !activeError.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(RpmRed.copy(alpha = 0.14f))
+                                    .border(1.dp, RpmRed.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = activeError,
+                                    color = RpmRed,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                )
+                                Text(
+                                    text = "✕",
+                                    color = RpmRed,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable { searchError = null }
+                                )
+                            }
+                        }
+
+                        Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     if (isCalculatingRoute) {
                         Box(
                             modifier = Modifier.fillMaxSize(),
@@ -833,6 +894,8 @@ fun MapScreen(
                         )
                     } else {
                         CockpitStandbyView()
+                    }
+                        }
                     }
                 }
             }
@@ -1623,7 +1686,9 @@ private fun RoutePreviewFlightDeck(
                 avgSpeedKmh
             }
             val speedUnitLabel = if (speedUnit == SpeedUnit.MPH) "MPH" else "KM/H"
-            val routeDetailTag = if (avgSpeedKmh > 0) "AVG $avgSpeedDisplay $speedUnitLabel • FASTEST" else "FASTEST ROUTE"
+            val isFastestRoute = candidateRoutes.size <= 1 || selectedRouteIndex == 0
+            val routeQualityLabel = if (isFastestRoute) "FASTEST" else "ALTERNATE"
+            val routeDetailTag = if (avgSpeedKmh > 0) "AVG $avgSpeedDisplay $speedUnitLabel • $routeQualityLabel" else "$routeQualityLabel ROUTE"
 
             Box(
                 modifier = Modifier
@@ -1886,8 +1951,8 @@ private fun CockpitGuidanceHUD(
                     contentAlignment = Alignment.Center
                 ) {
                     FlatVectorIcon(
-                        pathString = "M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z",
-                        tint = (if (distanceMeters <= 100) RpmYellow else RpmGreen).copy(alpha = turnIconAlpha),
+                        pathString = maneuverIconPath(bikeIcon),
+                        tint = (if (isImminent) RpmYellow else RpmGreen).copy(alpha = turnIconAlpha),
                         size = 16.dp
                     )
                 }
@@ -2224,7 +2289,10 @@ private fun CockpitStandbyView(
 }
 
 @Composable
-private fun CurveAheadBanner(alert: ActiveCurveAlert) {
+private fun CurveAheadBanner(
+    alert: ActiveCurveAlert,
+    speedUnit: SpeedUnit = SpeedUnit.KMH
+) {
     val isUrgent = alert.alertLevel == CurveAlertLevel.URGENT
     val accent = if (isUrgent) RpmRed else RpmYellow
     val isLeft = alert.direction == CurveDirection.LEFT
@@ -2235,7 +2303,7 @@ private fun CurveAheadBanner(alert: ActiveCurveAlert) {
         CurveSeverity.MODERATE -> "CURVE"
     }
     val label = if (isUrgent) "$sevWord $dirWord • SLOW DOWN" else "$sevWord $dirWord"
-    val distText = if (alert.distanceMeters <= 10) "NOW" else "${alert.distanceMeters} m"
+    val distText = if (alert.distanceMeters <= 10) "NOW" else com.kalaiselvan.ride.utils.UnitConversions.formatDistanceMeters(alert.distanceMeters, speedUnit)
 
     // Right-curving / U-turn SVG paths (flipped horizontally for LEFT)
     val iconPath = if (alert.severity == CurveSeverity.HAIRPIN) {
@@ -2315,4 +2383,31 @@ private fun FlatVectorIcon(
             drawPath(path = parsedPath, color = tint, style = Fill)
         }
     }
+}
+
+private fun maneuverIconPath(bikeIcon: Int): String = when (bikeIcon) {
+    // 1: Turn Left, 5: Slight Left, 9: Keep Left, 12/14/16: Ramp/Exit/Merge Left
+    1, 5, 9, 12, 14, 16 ->
+        "M9 6l-5 5 5 5v-3.5h5.5c.83 0 1.5.67 1.5 1.5v5h3v-5c0-2.48-2.02-4.5-4.5-4.5H9V6z"
+    // 3: Sharp Left
+    3 ->
+        "M9 5l-5 5 5 5v-3h4.5L17 15.5V20h3v-5.7l-5.3-5.3H9V5z"
+    // 2: Turn Right, 6: Slight Right, 10: Keep Right, 13/15/17: Ramp/Exit/Merge Right
+    2, 6, 10, 13, 15, 17 ->
+        "M15 6l5 5-5 5v-3.5H9.5c-.83 0-1.5.67-1.5 1.5v5H5v-5c0-2.48 2.02-4.5 4.5-4.5H15V6z"
+    // 4: Sharp Right
+    4 ->
+        "M15 5l5 5-5 5v-3h-4.5L7 15.5V20H4v-5.7l5.3-5.3H15V5z"
+    // 7/8: U-turn
+    7, 8 ->
+        "M12 4C8.13 4 5 7.13 5 11v8h3v-8c0-2.21 1.79-4 4-4s4 1.79 4 4v2h-3l4.5 4.5L22 13h-3v-2c0-3.87-3.13-7-7-7z"
+    // 18..41: Roundabout
+    in 18..41 ->
+        "M12 4a8 8 0 1 0 7.75 10h-3.1A5 5 0 1 1 12 7v3l4.5-4.5L12 1v3z"
+    // 43: Destination Arrived
+    43 ->
+        "M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"
+    // 0 / default: Continue Straight
+    else ->
+        "M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"
 }

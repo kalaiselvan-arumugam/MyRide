@@ -11,8 +11,11 @@ import com.kalaiselvan.ride.logs.LogStore
 class ScheduledBackupReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         LogStore.logEvent("ScheduledBackupReceiver: Alarm triggered for scheduled backup.")
-        BackupScheduler.checkAndRunScheduledBackup(context)
+        val pendingResult = goAsync()
         BackupScheduler.scheduleNextBackup(context)
+        BackupScheduler.checkAndRunScheduledBackup(context) {
+            try { pendingResult.finish() } catch (_: Exception) {}
+        }
     }
 }
 

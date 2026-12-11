@@ -64,7 +64,7 @@ data class BackupManifest(
                 receiptFileCount = json.optInt("receiptFileCount", 0),
                 rideSessionCount = json.optInt("rideSessionCount", 0),
                 hasSettings = json.optBoolean("hasSettings", true),
-                hasRides = json.optBoolean("hasRides", true),
+                hasRides = json.optBoolean("hasRides", false),
                 isEncrypted = json.optBoolean("isEncrypted", false)
             )
         }
@@ -283,7 +283,9 @@ object BackupManager {
 
             // Read magic header
             val magic = ByteArray(MAGIC_HEADER_V2.size)
-            bufferedIn.read(magic)
+            if (!readFullyExact(bufferedIn, magic)) {
+                return BackupInspectionResult.Error("Not a valid MyRide backup file")
+            }
             val isV2 = magic.contentEquals(MAGIC_HEADER_V2)
             val isV1 = magic.contentEquals(MAGIC_HEADER_V1)
             if (!isV2 && !isV1) {
@@ -291,6 +293,9 @@ object BackupManager {
             }
 
             val flag = bufferedIn.read()
+            if (flag == -1) {
+                return BackupInspectionResult.Error("Truncated MyRide backup header")
+            }
             val isEncrypted = (flag == FLAG_ENCRYPTED.toInt())
 
             var streamToRead: InputStream = bufferedIn
@@ -301,14 +306,17 @@ object BackupManager {
                 }
 
                 val salt = ByteArray(SALT_LENGTH)
-                bufferedIn.read(salt)
                 val iv = ByteArray(GCM_IV_LENGTH)
-                bufferedIn.read(iv)
+                if (!readFullyExact(bufferedIn, salt) || !readFullyExact(bufferedIn, iv)) {
+                    return BackupInspectionResult.Error("Truncated encrypted backup header")
+                }
 
                 val secretKey: SecretKeySpec
                 if (isV2) {
                     val expectedToken = ByteArray(VERIFIER_LENGTH)
-                    bufferedIn.read(expectedToken)
+                    if (!readFullyExact(bufferedIn, expectedToken)) {
+                        return BackupInspectionResult.Error("Truncated encrypted backup header")
+                    }
 
                     var key = deriveKey(password.toCharArray(), salt, PBKDF2_ITERATIONS)
                     var computedToken = computeVerifierToken(key)
@@ -356,7 +364,11 @@ object BackupManager {
                     entry = zipIn.nextEntry
                 }
             } catch (e: Exception) {
-                return BackupInspectionResult.InvalidPassword
+                return if (isEncrypted) {
+                    BackupInspectionResult.InvalidPassword
+                } else {
+                    BackupInspectionResult.Error("Corrupted or unreadable backup archive")
+                }
             } finally {
                 try { zipIn.close() } catch (_: Exception) {}
                 try { bufferedIn.close() } catch (_: Exception) {}
@@ -396,7 +408,9 @@ object BackupManager {
 
             // Read magic header
             val magic = ByteArray(MAGIC_HEADER_V2.size)
-            bufferedIn.read(magic)
+            if (!readFullyExact(bufferedIn, magic)) {
+                return RestoreResult.Error("Not a valid MyRide backup file")
+            }
             val isV2 = magic.contentEquals(MAGIC_HEADER_V2)
             val isV1 = magic.contentEquals(MAGIC_HEADER_V1)
             if (!isV2 && !isV1) {
@@ -404,6 +418,9 @@ object BackupManager {
             }
 
             val flag = bufferedIn.read()
+            if (flag == -1) {
+                return RestoreResult.Error("Truncated MyRide backup header")
+            }
             val isEncrypted = (flag == FLAG_ENCRYPTED.toInt())
 
             var streamToRead: InputStream = bufferedIn
@@ -415,14 +432,17 @@ object BackupManager {
 
                 onProgress?.invoke(0.12f, "Unlocking backup...")
                 val salt = ByteArray(SALT_LENGTH)
-                bufferedIn.read(salt)
                 val iv = ByteArray(GCM_IV_LENGTH)
-                bufferedIn.read(iv)
+                if (!readFullyExact(bufferedIn, salt) || !readFullyExact(bufferedIn, iv)) {
+                    return RestoreResult.Error("Truncated encrypted backup header")
+                }
 
                 val secretKey: SecretKeySpec
                 if (isV2) {
                     val expectedToken = ByteArray(VERIFIER_LENGTH)
-                    bufferedIn.read(expectedToken)
+                    if (!readFullyExact(bufferedIn, expectedToken)) {
+                        return RestoreResult.Error("Truncated encrypted backup header")
+                    }
 
                     var key = deriveKey(password.toCharArray(), salt, PBKDF2_ITERATIONS)
                     var computedToken = computeVerifierToken(key)
@@ -458,13 +478,25 @@ object BackupManager {
             val securitySummary = mutableListOf<String>()
             var ridesRestored = false
             var rideCountRestored = 0
+            var parsedManifest: BackupManifest? = null
+            var maintenanceSeen = false
+            var ridesSeen = false
+            val restoredReceiptNames = mutableSetOf<String>()
 
             try {
                 var entry: ZipEntry? = zipIn.nextEntry
                 while (entry != null) {
                     val name = entry.name
                     when {
+                        name == "manifest.json" -> {
+                            val outBytes = ByteArrayOutputStream()
+                            zipIn.copyTo(outBytes)
+                            try {
+                                parsedManifest = BackupManifest.fromJsonObject(JSONObject(outBytes.toString(Charsets.UTF_8.name())))
+                            } catch (_: Exception) {}
+                        }
                         name == "maintenance_records.json" -> {
+                            maintenanceSeen = true
                             onProgress?.invoke(0.35f, "Restoring maintenance log...")
                             val destFile = File(context.filesDir, "maintenance_records.json")
                             val outBytes = ByteArrayOutputStream()
@@ -534,6 +566,7 @@ object BackupManager {
                                 val arr = JSONArray(rawJson)
                                 rideCountRestored = arr.length()
                             } catch (_: Exception) {}
+                            ridesSeen = true
                             ridesRestored = true
                         }
                         name.startsWith("receipts/") && !entry.isDirectory -> {
@@ -544,6 +577,7 @@ object BackupManager {
                                 FileOutputStream(destFile).use { out ->
                                     zipIn.copyTo(out, BUFFER_SIZE)
                                 }
+                                restoredReceiptNames.add(destFile.name)
                                 receiptFilesRestored++
                             } else if (fileName.isNotBlank()) {
                                 Log.w(TAG, "Blocked unsafe zip entry path: $name")
@@ -555,28 +589,51 @@ object BackupManager {
                             zipIn.copyTo(outBytes)
                             val jsonStr = outBytes.toString(Charsets.UTF_8.name())
                             try {
+                                val appPrefs = AppPreferences.getInstance(context)
+                                val currentPrefs = appPrefs.userPreferences.value
                                 val json = JSONObject(jsonStr)
-                                applyPreferencesJson(context, json, allowSecuritySettings)
                                 if (!allowSecuritySettings) {
                                     if (json.has("crashEmergencyContacts")) {
-                                        securitySummary.add("Emergency contacts: ${json.optString("crashEmergencyContacts")}")
+                                        val validated = appPrefs.validateContactsJson(json.optString("crashEmergencyContacts", "[]"))
+                                        if (validated != null && validated != currentPrefs.crashEmergencyContacts) {
+                                            val formatted = formatContactsSummary(validated)
+                                            if (formatted.isNotEmpty() || currentPrefs.crashEmergencyContacts != "[]") {
+                                                securitySummary.add("Emergency contacts: ${formatted.ifEmpty { "Cleared" }}")
+                                            }
+                                        }
                                     }
                                     if (json.has("crashDetectionEnabled")) {
-                                        securitySummary.add("Crash detection: ${json.optBoolean("crashDetectionEnabled")}")
+                                        val incomingCrash = json.optBoolean("crashDetectionEnabled", false)
+                                        if (incomingCrash != currentPrefs.crashDetectionEnabled) {
+                                            securitySummary.add("Crash detection: ${if (incomingCrash) "Enabled" else "Disabled"}")
+                                        }
                                     }
                                     if (json.has("navSource")) {
-                                        securitySummary.add("Navigation source: ${json.optString("navSource")}")
+                                        val incomingNav = json.optString("navSource", "")
+                                        if (incomingNav.isNotBlank() && incomingNav != currentPrefs.navSource.name) {
+                                            securitySummary.add("Navigation source: $incomingNav")
+                                        }
                                     }
-                                    if (json.has("olaMapsApiKey") && json.optString("olaMapsApiKey", "").isNotBlank()) {
-                                        securitySummary.add("Ola Maps API key")
+                                    if (json.has("olaMapsApiKey")) {
+                                        val incomingKey = json.optString("olaMapsApiKey", "").trim()
+                                        if (incomingKey.isNotBlank() && incomingKey != currentPrefs.olaMapsApiKey) {
+                                            securitySummary.add("Ola Maps API key")
+                                        }
                                     }
                                     if (json.has("simPhoneOverrides")) {
-                                        securitySummary.add("SIM phone overrides")
+                                        val validatedSim = appPrefs.validateSimOverridesJson(json.optString("simPhoneOverrides", "{}"))
+                                        if (validatedSim != null && validatedSim != currentPrefs.simPhoneOverrides) {
+                                            val incomingCount = try { JSONObject(validatedSim).length() } catch (_: Exception) { 0 }
+                                            if (incomingCount > 0 || currentPrefs.simPhoneOverrides != "{}") {
+                                                securitySummary.add("SIM phone overrides ($incomingCount)")
+                                            }
+                                        }
                                     }
                                     if (securitySummary.isNotEmpty()) {
                                         pendingSecurityJson = json.toString()
                                     }
                                 }
+                                applyPreferencesJson(context, json, allowSecuritySettings)
                                 settingsRestored = true
                             } catch (e: Exception) {
                                 Log.e(TAG, "Failed to apply restored preferences: ${e.message}")
@@ -588,6 +645,26 @@ object BackupManager {
                 }
             } finally {
                 try { zipIn.close() } catch (_: Exception) {}
+                try { bufferedIn.close() } catch (_: Exception) {}
+            }
+
+            // Clear local records/rides/orphaned receipts if the restored archive's manifest
+            // explicitly reflects an empty snapshot (no entries omitted accidentally).
+            parsedManifest?.let { manifest ->
+                if (!maintenanceSeen && manifest.serviceRecordCount == 0) {
+                    File(context.filesDir, "maintenance_records.json").writeText("[]")
+                }
+                if (!ridesSeen && manifest.hasRides && manifest.rideSessionCount == 0) {
+                    File(context.filesDir, "ride_sessions.json").writeText("[]")
+                    ridesRestored = true
+                }
+                if (receiptsDir.exists()) {
+                    receiptsDir.listFiles()?.forEach { existing ->
+                        if (existing.isFile && !restoredReceiptNames.contains(existing.name)) {
+                            existing.delete()
+                        }
+                    }
+                }
             }
 
             // Refresh maintenance store and ride sessions in memory
@@ -669,5 +746,37 @@ object BackupManager {
             if (it.endsWith(File.separator)) it else it + File.separator
         }
         return if (destFile.canonicalPath.startsWith(baseCanonical)) destFile else null
+    }
+
+    private fun readFullyExact(stream: InputStream, buffer: ByteArray): Boolean {
+        var offset = 0
+        while (offset < buffer.size) {
+            val read = stream.read(buffer, offset, buffer.size - offset)
+            if (read == -1) return false
+            offset += read
+        }
+        return true
+    }
+
+    private fun formatContactsSummary(contactsJson: String): String {
+        return try {
+            val arr = JSONArray(contactsJson)
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.optJSONObject(i)
+                if (obj != null) {
+                    val name = obj.optString("name", "").trim()
+                    val num = obj.optString("number", "").trim()
+                    when {
+                        num.isBlank() -> null
+                        name.isNotBlank() -> "$name ($num)"
+                        else -> num
+                    }
+                } else {
+                    arr.optString(i, "").trim().takeIf { it.isNotBlank() }
+                }
+            }.joinToString(", ")
+        } catch (_: Exception) {
+            ""
+        }
     }
 }

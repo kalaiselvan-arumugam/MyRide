@@ -36,7 +36,14 @@ object BackgroundBleScanner {
     const val EXTRA_SCAN_TOKEN = "com.kalaiselvan.ride.EXTRA_SCAN_TOKEN"
     private const val REQUEST_CODE_BG_BLE_SCAN = 9002
 
-    internal val scanToken: String by lazy { java.util.UUID.randomUUID().toString() }
+    private const val PREF_BG_SCAN_TOKEN = "bg_ble_scan_token"
+
+    internal fun getScanToken(context: Context): String {
+        val prefs = context.applicationContext.getSharedPreferences("myride_bg_scan", Context.MODE_PRIVATE)
+        return prefs.getString(PREF_BG_SCAN_TOKEN, null) ?: java.util.UUID.randomUUID().toString().also { token ->
+            prefs.edit().putString(PREF_BG_SCAN_TOKEN, token).apply()
+        }
+    }
 
     val BIKE_NAME_PATTERN: Pattern = Pattern.compile("(?i).*(bike|le_).*")
 
@@ -84,7 +91,7 @@ object BackgroundBleScanner {
         val intent = Intent(context, BluetoothStateReceiver::class.java).apply {
             action = ACTION_BLE_FOUND
             setPackage(context.packageName)
-            putExtra(EXTRA_SCAN_TOKEN, scanToken)
+            putExtra(EXTRA_SCAN_TOKEN, getScanToken(context))
         }
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE

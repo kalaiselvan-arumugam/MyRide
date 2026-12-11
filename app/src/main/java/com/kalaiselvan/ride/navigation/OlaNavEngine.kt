@@ -15,6 +15,7 @@ import com.kalaiselvan.ride.bluetooth.BikeForegroundService
 import com.kalaiselvan.ride.bluetooth.BikeGattManager
 import com.kalaiselvan.ride.logs.LogStore
 import com.kalaiselvan.ride.preferences.AppPreferences
+import com.kalaiselvan.ride.preferences.SpeedUnit
 import com.kalaiselvan.ride.telemetry.TelemetryEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -111,7 +112,13 @@ object OlaNavEngine {
     val currentGpsSpeedKmh: StateFlow<Float> = _currentGpsSpeedKmh.asStateFlow()
 
     @Volatile
-    private var cachedRouteSpeedLimits: List<Pair<OlaLatLng, Int>> = emptyList()
+    private var cachedRouteSpeedLimits: List<Pair<Double, Int>> = emptyList()
+
+    @Volatile
+    private var cachedSpeedLimitWindowEndMeters: Double = -1.0
+
+    @Volatile
+    private var isFetchingSpeedLimits: Boolean = false
 
     fun setFullScreenMap(fullScreen: Boolean) {
         _isFullScreenMap.value = fullScreen
@@ -534,11 +541,11 @@ object OlaNavEngine {
         _isNavigating.value = true
         AudioAlertManager.warmUpTts(context)
         cachedRouteSpeedLimits = emptyList()
+        cachedSpeedLimitWindowEndMeters = -1.0
         _currentSpeedLimitKmh.value = null
-        engineScope.launch {
-            cachedRouteSpeedLimits = OlaMapsClient.getSpeedLimits(route.polyline, apiKey)
-        }
+        refreshSpeedLimitsWindow(route, 0.0)
         _hasStartedMoving.value = false
+        hasArrivedLatched = false
         _isRerouting.value = false
         _isWrongRoute.value = false
         offRouteCount = 0
@@ -578,11 +585,12 @@ object OlaNavEngine {
 
         // Immediately push initial navigation frame to the bike TFT so display activates without waiting for GPS fix
         if (firstTarget != null) {
+            val (initTftDist, initTftUnit) = toTftDistanceAndUnit(_distanceToNextTurn.value)
             latestTftSnapshot = TftNavSnapshot(
                 mode = 0,
                 icon = _currentBikeIcon.value,
-                distanceMeters = _distanceToNextTurn.value,
-                unit = 1,
+                distanceMeters = initTftDist,
+                unit = initTftUnit,
                 instruction = _currentInstruction.value
             )
             dispatchTftFrame(
@@ -670,9 +678,11 @@ object OlaNavEngine {
     fun stopNavigation(context: Context) {
         _isNavigating.value = false
         _hasStartedMoving.value = false
+        hasArrivedLatched = false
         _isRerouting.value = false
         _isWrongRoute.value = false
         cachedRouteSpeedLimits = emptyList()
+        cachedSpeedLimitWindowEndMeters = -1.0
         _currentSpeedLimitKmh.value = null
         _currentGpsSpeedKmh.value = 0f
         latestTftSnapshot = null
@@ -704,9 +714,12 @@ object OlaNavEngine {
         } catch (_: Exception) {}
 
         try {
-            locationManager?.removeUpdates(locationListener)
+            if (!isMapScreenVisible) {
+                locationManager?.removeUpdates(locationListener)
+            }
         } catch (_: Exception) {}
 
+        hasArrivedLatched = false
         _currentRoute.value = null
         _previewRoute.value = null
         AudioAlertManager.shutdownTts()
@@ -721,7 +734,7 @@ object OlaNavEngine {
             iconId = 0
         )
 
-        if (!engine.state.value.isBtConnected && !engine.isActivelyReconnecting()) {
+        if (!engine.state.value.isBtConnected && !engine.isActivelyReconnecting() && !engine.isSlowRecoveryArmed()) {
             BikeForegroundService.stop(context)
         } else if (engine.state.value.isBtConnected) {
             BikeForegroundService.updateNotification(context, "Connected to Bike")
@@ -742,19 +755,6 @@ object OlaNavEngine {
         if (steps.isEmpty()) return
 
         _currentGpsSpeedKmh.value = if (location.hasSpeed()) (location.speed * 3.6f).coerceAtLeast(0f) else 0f
-        val limits = cachedRouteSpeedLimits
-        if (limits.isNotEmpty()) {
-            var bestLimit: Int? = null
-            var bestDist = Double.MAX_VALUE
-            for ((pt, lim) in limits) {
-                val d = GeoMath.haversineMeters(location.latitude, location.longitude, pt.latitude, pt.longitude)
-                if (d < bestDist) {
-                    bestDist = d
-                    bestLimit = lim
-                }
-            }
-            _currentSpeedLimitKmh.value = if (bestDist <= 300.0) bestLimit else null
-        }
 
         // Periodic WakeLock renewal while navigating actively
         renewNavWakeLock()
@@ -775,6 +775,7 @@ object OlaNavEngine {
                             LogStore.logEvent("OlaNav: Rider took Alternative $idx ('${altRoute.summary}') -> Auto-switching active route!")
                             _currentRoute.value = altRoute
                             prepareRouteGeometry(altRoute)
+                            refreshSpeedLimitsWindow(altRoute, 0.0)
                             _selectedRouteIndex.value = idx
                             _currentStepIndex.value = stepIdx
                             val tgtIdx = if (altRoute.steps.size > 1) (stepIdx + 1).coerceAtMost(altRoute.steps.size - 1) else 0
@@ -879,10 +880,14 @@ object OlaNavEngine {
             route.destinationLatLng.longitude
         )
         val isFinalSegment = effectiveSegmentIndex >= steps.size - 2
-        val isDestinationArrived = journeyStarted && (
+        val arrivedNow = journeyStarted && (
             distToDestMeters <= 28.0 ||
-            ((targetStep.bikeIcon == 43 || isFinalSegment) && rawDistMeters <= 24)
+            ((targetStep.bikeIcon == 43 && isFinalSegment || isFinalSegment) && rawDistMeters <= 24)
         )
+        if (arrivedNow) {
+            hasArrivedLatched = true
+        }
+        val isDestinationArrived = hasArrivedLatched || arrivedNow
 
         // 5. Maneuver Step Advancement (distance/heading OR crossing turn vertex along route polyline)
         if (!isDestinationArrived && journeyStarted && !isTravellingOpposite) {
@@ -1014,6 +1019,10 @@ object OlaNavEngine {
         // 8b. Speed-aware Curve Ahead Detection (zero extra API calls; uses overview=full polyline)
         val prefs = storedAppContext?.let { AppPreferences.getInstance(it).userPreferences.value }
         val curveAlertEnabled = prefs?.curveAheadAlert ?: true
+        // Update road speed limit from cached rolling window (refresh when approaching end)
+        val currentRouteProgressDist = (projection.totalPolylineMeters - projection.remainingPolylineMeters).coerceAtLeast(0.0)
+        updateSpeedLimitForProgress(route, currentRouteProgressDist)
+
         if (curveAlertEnabled && journeyStarted && !isDestinationArrived && minPolylineDist <= 40.0 && routeCurves.isNotEmpty()) {
             val rawRiderDist = (projection.totalPolylineMeters - projection.remainingPolylineMeters).coerceAtLeast(0.0)
             val nowMs = System.currentTimeMillis()
@@ -1088,13 +1097,15 @@ object OlaNavEngine {
                     if (!announcedFarCue && displayDist in 200..350) {
                         announcedFarCue = true
                         val rounded = ((displayDist + 25) / 50) * 50
-                        val useTts = AppPreferences.getInstance(ctx).userPreferences.value.curveAlertUseTts
-                        AudioAlertManager.speakNavigationInstruction(ctx, "${targetStep.instruction} in about $rounded meters", useTts = useTts)
+                        val currentPrefs = AppPreferences.getInstance(ctx).userPreferences.value
+                        val distPhrase = formatVoiceDistance(rounded, currentPrefs.speedUnit, approx = true)
+                        AudioAlertManager.speakNavigationInstruction(ctx, "${targetStep.instruction} in $distPhrase", useTts = currentPrefs.curveAlertUseTts)
                     } else if (!announcedNearCue && displayDist in 25..100) {
                         announcedNearCue = true
                         val rounded = ((displayDist + 5) / 10) * 10
-                        val useTts = AppPreferences.getInstance(ctx).userPreferences.value.curveAlertUseTts
-                        AudioAlertManager.speakNavigationInstruction(ctx, "${targetStep.instruction} in $rounded meters", useTts = useTts)
+                        val currentPrefs = AppPreferences.getInstance(ctx).userPreferences.value
+                        val distPhrase = formatVoiceDistance(rounded, currentPrefs.speedUnit, approx = false)
+                        AudioAlertManager.speakNavigationInstruction(ctx, "${targetStep.instruction} in $distPhrase", useTts = currentPrefs.curveAlertUseTts)
                     }
                 }
             }
@@ -1133,13 +1144,16 @@ object OlaNavEngine {
      */
     fun getCurrentTftSnapshot(): TftNavSnapshot? {
         if (!_isNavigating.value || celebrationJob?.isActive == true) return null
-        return latestTftSnapshot ?: TftNavSnapshot(
-            mode = 0,
-            icon = _currentBikeIcon.value,
-            distanceMeters = _distanceToNextTurn.value,
-            unit = 1,
-            instruction = _currentInstruction.value
-        )
+        return latestTftSnapshot ?: run {
+            val (tftDist, tftUnit) = toTftDistanceAndUnit(_distanceToNextTurn.value)
+            TftNavSnapshot(
+                mode = 0,
+                icon = _currentBikeIcon.value,
+                distanceMeters = tftDist,
+                unit = tftUnit,
+                instruction = _currentInstruction.value
+            )
+        }
     }
 
     /**
@@ -1166,11 +1180,12 @@ object OlaNavEngine {
      * Rate-limited to 1 Hz unless icon changes, near turn apex (<=25m), or distance drops >= 15m.
      */
     private fun dispatchTftFrame(mode: Int, icon: Int, distanceMeters: Int, instruction: String) {
+        val (tftDist, tftUnit) = toTftDistanceAndUnit(distanceMeters)
         latestTftSnapshot = TftNavSnapshot(
             mode = mode,
             icon = icon,
-            distanceMeters = distanceMeters,
-            unit = 1,
+            distanceMeters = tftDist,
+            unit = tftUnit,
             instruction = instruction
         )
 
@@ -1193,8 +1208,8 @@ object OlaNavEngine {
             BikeGattManager.instance?.sendNavigationData(
                 mode = mode,
                 icon = icon,
-                distance = distanceMeters,
-                unit = 1, // 1 = meters
+                distance = tftDist,
+                unit = tftUnit,
                 instruction = instruction
             )
         }
@@ -1247,6 +1262,7 @@ object OlaNavEngine {
                 LogStore.logEvent("OlaNav: Reroute successful! New route: ${newRoute.totalDistanceMeters}m")
                 _currentRoute.value = newRoute
                 prepareRouteGeometry(newRoute)
+                refreshSpeedLimitsWindow(newRoute, 0.0)
                 _isRerouting.value = false
                 lastSmoothedDist = -1
                 offRouteCount = 0
@@ -1283,27 +1299,36 @@ object OlaNavEngine {
         celebrationJob = engineScope.launch {
             LogStore.logEvent("OlaNav: Desired route adopted! Flashing turn symbol 10 times...")
             _isRouteCelebrationActive.value = true
+            val (tftDist, tftUnit) = toTftDistanceAndUnit(distance)
             repeat(10) {
                 // Phase 1: Turn symbol ON
                 _isRouteCelebrationFlashing.value = true
-                BikeGattManager.instance?.sendNavigationData(
-                    mode = 0,
-                    icon = icon,
-                    distance = distance,
-                    unit = 1,
-                    instruction = instruction
-                )
+                BikeGattManager.instance?.let { gatt ->
+                    if (!gatt.isPhoneCallOngoing()) {
+                        gatt.sendNavigationData(
+                            mode = 0,
+                            icon = icon,
+                            distance = tftDist,
+                            unit = tftUnit,
+                            instruction = instruction
+                        )
+                    }
+                }
                 delay(250)
 
                 // Phase 2: Turn symbol OFF (blank maneuver icon)
                 _isRouteCelebrationFlashing.value = false
-                BikeGattManager.instance?.sendNavigationData(
-                    mode = 0,
-                    icon = 0xFF,
-                    distance = distance,
-                    unit = 1,
-                    instruction = instruction
-                )
+                BikeGattManager.instance?.let { gatt ->
+                    if (!gatt.isPhoneCallOngoing()) {
+                        gatt.sendNavigationData(
+                            mode = 0,
+                            icon = 0xFF,
+                            distance = tftDist,
+                            unit = tftUnit,
+                            instruction = instruction
+                        )
+                    }
+                }
                 delay(250)
             }
 
@@ -1313,8 +1338,8 @@ object OlaNavEngine {
             BikeGattManager.instance?.sendNavigationData(
                 mode = 0,
                 icon = icon,
-                distance = distance,
-                unit = 1,
+                distance = tftDist,
+                unit = tftUnit,
                 instruction = instruction
             )
             lastSentIcon = icon
@@ -1509,6 +1534,88 @@ object OlaNavEngine {
 
     internal fun bearingDegrees(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Float =
         GeoMath.bearingDegrees(lat1, lon1, lat2, lon2)
+
+    internal fun formatVoiceDistance(meters: Int, unit: SpeedUnit, approx: Boolean): String {
+        val prefix = if (approx) "about " else ""
+        return if (unit == SpeedUnit.MPH) {
+            val feet = ((meters * 3.28084).toInt() + 25) / 50 * 50
+            if (meters >= 400) {
+                val miles = String.format(java.util.Locale.US, "%.1f", meters / 1609.344)
+                "$prefix$miles miles"
+            } else {
+                "$prefix$feet feet"
+            }
+        } else {
+            "$prefix$meters meters"
+        }
+    }
+
+    private fun refreshSpeedLimitsWindow(route: OlaRoute, startDistMeters: Double) {
+        val apiKey = activeApiKey
+        if (apiKey.isBlank() || isFetchingSpeedLimits) return
+        val cum = routeCumDistances
+        if (cum.size != route.polyline.size || cum.isEmpty()) return
+        isFetchingSpeedLimits = true
+        val windowMeters = 20_000.0
+        engineScope.launch {
+            try {
+                val limits = OlaMapsClient.getSpeedLimitsForWindow(
+                    points = route.polyline,
+                    cumDistances = cum,
+                    startDistMeters = startDistMeters,
+                    windowMeters = windowMeters,
+                    apiKey = apiKey
+                )
+                if (limits.isNotEmpty()) {
+                    cachedRouteSpeedLimits = limits
+                    cachedSpeedLimitWindowEndMeters = startDistMeters + windowMeters
+                } else if (cachedSpeedLimitWindowEndMeters < 0.0) {
+                    cachedSpeedLimitWindowEndMeters = startDistMeters + windowMeters
+                }
+            } finally {
+                isFetchingSpeedLimits = false
+            }
+        }
+    }
+
+    private fun updateSpeedLimitForProgress(route: OlaRoute, riderDistMeters: Double) {
+        val windowEnd = cachedSpeedLimitWindowEndMeters
+        if (windowEnd > 0.0 && riderDistMeters >= windowEnd - 3_000.0 && riderDistMeters < (routeCumDistances.lastOrNull() ?: 0.0) - 500.0) {
+            refreshSpeedLimitsWindow(route, riderDistMeters)
+        }
+        val limits = cachedRouteSpeedLimits
+        if (limits.isEmpty()) {
+            _currentSpeedLimitKmh.value = null
+            return
+        }
+        var bestLimit: Int? = null
+        var bestDist = Double.MAX_VALUE
+        for ((d, lim) in limits) {
+            val diff = kotlin.math.abs(d - riderDistMeters)
+            if (diff < bestDist) {
+                bestDist = diff
+                bestLimit = lim
+            }
+        }
+        _currentSpeedLimitKmh.value = if (bestDist <= 1_000.0) bestLimit else null
+    }
+
+    private var hasArrivedLatched: Boolean = false
+    @Volatile
+    private var isMapScreenVisible: Boolean = false
+
+    fun setMapScreenVisible(visible: Boolean) {
+        isMapScreenVisible = visible
+    }
+
+    private fun toTftDistanceAndUnit(distanceMeters: Int): Pair<Int, Int> {
+        val unit = storedAppContext?.let { AppPreferences.getInstance(it).userPreferences.value.speedUnit }
+        return if (unit == SpeedUnit.MPH) {
+            Math.round(distanceMeters / 0.3048).toInt().coerceAtLeast(0) to 3
+        } else {
+            distanceMeters.coerceAtLeast(0) to 1
+        }
+    }
 
     private fun hasLocationPermission(context: Context): Boolean {
         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)

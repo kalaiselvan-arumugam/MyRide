@@ -1,6 +1,7 @@
 package com.kalaiselvan.ride.logs
 
 import com.kalaiselvan.ride.preferences.SpeedUnit
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,5 +43,13 @@ class ExportManagerTest {
 
         val imperial = ExportManager.formatGpxShareText(sampleSession, SpeedUnit.MPH)
         assertTrue(imperial.contains("62.1 MI"))
+    }
+
+    @Test
+    fun testEscapeXmlHandlesSpecialCharacters() {
+        assertEquals(
+            "Ride &amp; Run &lt;2026&gt; &quot;Hill&quot; &apos;Pass&apos;",
+            ExportManager.escapeXml("Ride & Run <2026> \"Hill\" 'Pass'")
+        )
     }
 }

@@ -213,7 +213,7 @@ class MaintenanceStore private constructor(private val context: Context) {
             val remainingKm = if (targetOdo != null && targetOdo > 0 && currentOdo > 0) targetOdo - currentOdo else null
             val remainingDays = if (targetDate != null && targetDate > 0) {
                 val diffMs = targetDate - nowMs
-                (diffMs / (1000L * 60 * 60 * 24)).toInt()
+                Math.floorDiv(diffMs, 1000L * 60 * 60 * 24).toInt()
             } else null
 
             val isDistOverdue = remainingKm != null && remainingKm <= 0.0

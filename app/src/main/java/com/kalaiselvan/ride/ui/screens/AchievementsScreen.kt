@@ -92,15 +92,16 @@ fun AchievementsScreen(
     val mins = (userPrefs.longestDurationSec % 3600) / 60
     val formattedDuration = if (hrs > 0) "${hrs}h ${mins}m" else "${mins}m"
 
-    val raw0to100 = userPrefs.zeroToHundredSec
-    val date0to100 = userPrefs.zeroToHundredDate
+    val isMphSprint = userPrefs.speedUnit == SpeedUnit.MPH
+    val raw0to100 = if (isMphSprint) userPrefs.zeroToSixtyMphSec else userPrefs.zeroToHundredSec
+    val date0to100 = if (isMphSprint) userPrefs.zeroToSixtyMphDate else userPrefs.zeroToHundredDate
 
     val rawGForce = userPrefs.maxGForce
     val dateGForce = userPrefs.maxGForceDate
 
     val records = listOf(
         AchievementRecord(
-            title = if (userPrefs.speedUnit == SpeedUnit.MPH) "0-60 MPH" else "0-100 KM/H",
+            title = if (isMphSprint) "0-60 MPH" else "0-100 KM/H",
             value = if (raw0to100 > 0f) String.format(Locale.US, "%.1f", raw0to100) else "--",
             unit = if (raw0to100 > 0f) "s" else null,
             date = date0to100,
@@ -109,15 +110,15 @@ fun AchievementsScreen(
         ),
         AchievementRecord(
             title = "MAX G-FORCE",
-            value = String.format(Locale.US, "%.2f", rawGForce),
-            unit = null,
+            value = if (rawGForce > 0f) String.format(Locale.US, "%.2f", rawGForce) else "--",
+            unit = if (rawGForce > 0f) "G" else null,
             date = dateGForce,
             iconType = 1,
             iconColor = RpmOrange
         ),
         AchievementRecord(
             title = "LEAN LEFT",
-            value = "${userPrefs.maxLeanLeft.toInt()}°",
+            value = if (userPrefs.maxLeanLeft > 0f) "${userPrefs.maxLeanLeft.toInt()}°" else "--",
             unit = null,
             date = userPrefs.maxLeanLeftDate,
             iconType = 2,
@@ -125,7 +126,7 @@ fun AchievementsScreen(
         ),
         AchievementRecord(
             title = "LEAN RIGHT",
-            value = "${userPrefs.maxLeanRight.toInt()}°",
+            value = if (userPrefs.maxLeanRight > 0f) "${userPrefs.maxLeanRight.toInt()}°" else "--",
             unit = null,
             date = userPrefs.maxLeanRightDate,
             iconType = 3,
@@ -133,7 +134,7 @@ fun AchievementsScreen(
         ),
         AchievementRecord(
             title = "MAX WHEELIE",
-            value = String.format(Locale.US, "%.1f°", userPrefs.maxWheelie),
+            value = if (userPrefs.maxWheelie > 0f) String.format(Locale.US, "%.1f°", userPrefs.maxWheelie) else "--",
             unit = null,
             date = userPrefs.maxWheelieDate,
             iconType = 4,
@@ -141,7 +142,7 @@ fun AchievementsScreen(
         ),
         AchievementRecord(
             title = "MAX STOPPIE",
-            value = String.format(Locale.US, "%.1f°", userPrefs.maxStoppie),
+            value = if (userPrefs.maxStoppie > 0f) String.format(Locale.US, "%.1f°", userPrefs.maxStoppie) else "--",
             unit = null,
             date = userPrefs.maxStoppieDate,
             iconType = 5,
@@ -326,7 +327,7 @@ fun AchievementCard(
 
                 Text(
                     text = item.date,
-                    color = Color(0x4DFFFFFF),
+                    color = TextMuted.copy(alpha = 0.65f),
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
                     modifier = Modifier.padding(top = 2.dp)

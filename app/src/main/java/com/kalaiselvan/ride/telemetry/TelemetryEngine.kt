@@ -103,6 +103,7 @@ class TelemetryEngine private constructor(
     private var lastSpeedSample: Float = 0f
     private var sprintArmed = false
     private var isSprintRunning = false
+    private var recordedSixtyMphThisRun = false
     private var sprintStartTime: Long = 0L
 
     // Real-time GPS ride tracking for walk-to-bike parked location
@@ -323,19 +324,35 @@ class TelemetryEngine private constructor(
             onReconnectStandbyEntered = {
                 handleReconnectStandbyEntered()
             }
+            onSlowRecoveryFinished = {
+                when {
+                    // The bike came back or is still connecting: that path owns the notification now.
+                    _state.value.isBtConnected || _state.value.isBtConnecting -> {}
+                    _state.value.isNavActive ->
+                        BikeForegroundService.updateNotification(context, "Navigating (Bike Disconnected)")
+                    else -> BikeForegroundService.stop(context)
+                }
+            }
             gattManager = this
         }
     }
 
     fun isActivelyReconnecting(): Boolean = gattManager?.isActivelyReconnecting == true
 
+    fun isSlowRecoveryArmed(): Boolean = gattManager?.isSlowRecoveryArmed == true
+
     fun isGattBusyConnecting(): Boolean = gattManager?.isConnectingOrConnected() == true
 
     private fun handleReconnectStandbyEntered() {
         val isNavActive = _state.value.isNavActive
+        val isSlowRecovery = gattManager?.isSlowRecoveryArmed == true
         _state.value = _state.value.copy(isBtConnecting = false, isBtConnected = false)
         if (isNavActive) {
             BikeForegroundService.updateNotification(context, "Navigating (Bike Disconnected)")
+        } else if (isSlowRecovery) {
+            // Keep the service alive so Android does not kill the slow retries.
+            BikeForegroundService.start(context, allowConnecting = true)
+            BikeForegroundService.updateNotification(context, "Searching for bike...")
         } else {
             BikeForegroundService.stop(context)
         }
@@ -374,7 +391,7 @@ class TelemetryEngine private constructor(
                     gattManager?.connect(mac, isAutoConnect = false, isDirect = true)
                 },
                 onStateChanged = { scannerState ->
-                    if (scannerState == ScannerState.FAILED) {
+                    if (scannerState == ScannerState.FAILED || (scannerState == ScannerState.STOPPED && !_state.value.isBtConnected)) {
                         _state.value = _state.value.copy(isBtConnecting = false, isBtConnected = false)
                     }
                 }
@@ -600,7 +617,8 @@ class TelemetryEngine private constructor(
                 explicitDistKm = finalDist,
                 maxGForce = sessionMaxGForce,
                 maxWheelie = sessionMaxWheelieAngle,
-                maxStoppie = sessionMaxStoppieAngle
+                maxStoppie = sessionMaxStoppieAngle,
+                avgFuel = if (current.avgMil > 0f) current.avgMil else 0f
             )
 
             // Retain session summary in preferences so it survives app closure while bike is disconnected
@@ -640,6 +658,11 @@ class TelemetryEngine private constructor(
         if (savedMaxG > 0f) savedMaxG else (RideSessionRecorder.completedSessions.value.firstOrNull()?.maxGForce ?: 0f)
 
     private fun handleConnectionChange(status: ConnectionStatus) {
+        LogStore.logDebug(
+            "Telemetry",
+            "handleConnectionChange: status=$status connected=${_state.value.isBtConnected} " +
+                "navActive=${_state.value.isNavActive} uiForeground=$isUiForeground"
+        )
         when (status) {
             ConnectionStatus.CONNECTED -> {
                 disconnectNavStopJob?.cancel()
@@ -670,6 +693,11 @@ class TelemetryEngine private constructor(
                 BackgroundBleScanner.disarm(context)
                 MaintenanceReminderNotifier.checkDistanceTriggerOnConnection(context, _state.value.currentOdo)
                 MaintenanceReminderNotifier.checkDailyDateTrigger(context)
+                try {
+                    com.kalaiselvan.ride.utils.AppIconManager.updateIcon(context, true)
+                } catch (e: Exception) {
+                    LogStore.logDebug("Telemetry", "App icon update failed: ${e.message}")
+                }
                 if (!isUiForeground && gattManager?.isPhoneCallOngoing() != true) {
                     BackgroundBleScanner.launchApp(context)
                 }
@@ -682,6 +710,11 @@ class TelemetryEngine private constructor(
             }
             ConnectionStatus.DISCONNECTED, ConnectionStatus.FAILED -> {
                 onBikeDisconnected(isExplicitTeardown = false)
+                try {
+                    com.kalaiselvan.ride.utils.AppIconManager.updateIcon(context, false)
+                } catch (e: Exception) {
+                    LogStore.logDebug("Telemetry", "App icon update failed: ${e.message}")
+                }
             }
         }
     }
@@ -692,6 +725,12 @@ class TelemetryEngine private constructor(
      * Completely decoupled from any specific navigation provider (Ola, Google Maps, OSM, Mapbox, etc.).
      */
     fun onBikeDisconnected(isExplicitTeardown: Boolean = false) {
+        LogStore.logDebug(
+            "Telemetry",
+            "onBikeDisconnected: explicit=$isExplicitTeardown connected=${_state.value.isBtConnected} " +
+                "navActive=${_state.value.isNavActive} activeReconnect=${gattManager?.isActivelyReconnecting} " +
+                "slowRecovery=${gattManager?.isSlowRecoveryArmed}"
+        )
         val wasConnected = _state.value.isBtConnected
         val isReconnecting = !isExplicitTeardown && (gattManager?.isActivelyReconnecting == true)
         _state.value = _state.value.copy(
@@ -703,6 +742,8 @@ class TelemetryEngine private constructor(
             speed = 0f,
             targetSpeed = 0f,
             currentLean = 0f,
+            leanLeft = 0f,
+            leanRight = 0f,
             throttle = 0f,
             gForce = 0f,
             cruiseState = CruiseState.OFF,
@@ -710,6 +751,7 @@ class TelemetryEngine private constructor(
             gear = null,
             ridingMode = ""
         )
+        com.kalaiselvan.ride.crash.CrashAlertManager.updateBikeSpeed(0f)
         // Decoupled: uses generic TelemetryState navigation status
         val isNavActive = _state.value.isNavActive
         BikeForegroundService.resetConnectionAlert()
@@ -722,6 +764,10 @@ class TelemetryEngine private constructor(
             // Keep foreground service & WakeLock alive while actively reconnecting in pocket/during calls
             BikeForegroundService.start(context, allowConnecting = true)
             BikeForegroundService.updateNotification(context, "Reconnecting to Bike...")
+        } else if (!isExplicitTeardown && gattManager?.isSlowRecoveryArmed == true) {
+            // Slow retry loop is running: keep the service so the retries are not killed.
+            BikeForegroundService.start(context, allowConnecting = true)
+            BikeForegroundService.updateNotification(context, "Searching for bike...")
         } else {
             BikeForegroundService.stop(context)
         }
@@ -784,7 +830,7 @@ class TelemetryEngine private constructor(
                 parkedTimeMs = now,
                 parkedTimeFormatted = appPrefs.userPreferences.value.parkedTimeFormatted
             )
-            LogStore.logEvent("📍 Bike Parked: ${bestLoc.latitude}, ${bestLoc.longitude} (±${bestLoc.accuracy}m)")
+            LogStore.logEvent("📍 Bike Parked location saved (±${bestLoc.accuracy}m)")
         } catch (e: Exception) {
             LogStore.logEvent("Failed to save parked location: ${e.message}")
         }
@@ -810,9 +856,8 @@ class TelemetryEngine private constructor(
                 speedHistory.removeFirst()
             }
 
-            // Target threshold: 100 km/h for Metric, 60 mph (96.56 km/h) for Imperial
+            // Record separate 0-60 MPH (96.56 km/h) and 0-100 KM/H (100.0 km/h) sprint benchmarks
             val isMph = appPrefs.userPreferences.value.speedUnit == com.kalaiselvan.ride.preferences.SpeedUnit.MPH
-            val targetSpeed = if (isMph) 96.56f else 100.0f
             val sprintLabel = if (isMph) "0-60 MPH" else "0-100 KM/H"
 
             // ── Strict Dead-Stop Arming Gate (< 2.0 km/h) & 20-Seconds Hard Timeout ──
@@ -820,17 +865,26 @@ class TelemetryEngine private constructor(
             if (currentSpeed < 2.0f) {
                 sprintArmed = true
                 isSprintRunning = false
+                recordedSixtyMphThisRun = false
             } else if (sprintArmed && !isSprintRunning && currentSpeed >= 2.5f) {
                 // Launch detected from standstill!
                 isSprintRunning = true
                 sprintArmed = false
+                recordedSixtyMphThisRun = false
                 sprintStartTime = now
                 LogStore.logEvent("⚡ $sprintLabel Sprint Timer Started: Standstill launch detected (< 2.0 km/h)")
             } else if (isSprintRunning) {
                 val elapsed = (now - sprintStartTime) / 1000f
-                if (currentSpeed >= targetSpeed) {
+                if (!recordedSixtyMphThisRun && currentSpeed >= 96.56f) {
+                    recordedSixtyMphThisRun = true
                     if (elapsed in 1.5f..20.0f) {
-                        LogStore.logEvent("🏁 Fastest $sprintLabel Recorded: ${String.format(java.util.Locale.US, "%.2f", elapsed)}s (Valid standstill launch)")
+                        LogStore.logEvent("🏁 Fastest 0-60 MPH Recorded: ${String.format(java.util.Locale.US, "%.2f", elapsed)}s (Valid standstill launch)")
+                        appPrefs.updateZeroToSixtyMph(elapsed)
+                    }
+                }
+                if (currentSpeed >= 100.0f) {
+                    if (elapsed in 1.5f..20.0f) {
+                        LogStore.logEvent("🏁 Fastest 0-100 KM/H Recorded: ${String.format(java.util.Locale.US, "%.2f", elapsed)}s (Valid standstill launch)")
                         appPrefs.updateZeroToHundred(elapsed)
                     }
                     isSprintRunning = false
@@ -842,6 +896,7 @@ class TelemetryEngine private constructor(
                     // Rider stopped before reaching target speed: reset & re-arm
                     isSprintRunning = false
                     sprintArmed = true
+                    recordedSixtyMphThisRun = false
                 }
             }
 

@@ -157,10 +157,15 @@ fun DashScreenPortrait(
                         CruiseState.ON -> TextMain
                         CruiseState.OFF -> TextMuted
                     }
+                    val displayCruiseSetSpeed = if (telemetry.cruiseSetSpeed > 0 && telemetry.speedUnit == SpeedUnit.MPH) {
+                        com.kalaiselvan.ride.utils.UnitConversions.kmhToMph(telemetry.cruiseSetSpeed.toFloat()).toInt()
+                    } else {
+                        telemetry.cruiseSetSpeed
+                    }
                     val cruiseValueText = when (telemetry.cruiseState) {
-                        CruiseState.ACTIVE -> if (telemetry.cruiseSetSpeed > 0) "${telemetry.cruiseSetSpeed}" else "SET"
-                        CruiseState.ON -> if (telemetry.cruiseSetSpeed > 0) "${telemetry.cruiseSetSpeed}" else "READY"
-                        CruiseState.OFF -> if (telemetry.cruiseSetSpeed > 0) "${telemetry.cruiseSetSpeed}" else "OFF"
+                        CruiseState.ACTIVE -> if (displayCruiseSetSpeed > 0) "$displayCruiseSetSpeed" else "SET"
+                        CruiseState.ON -> if (displayCruiseSetSpeed > 0) "$displayCruiseSetSpeed" else "READY"
+                        CruiseState.OFF -> if (displayCruiseSetSpeed > 0) "$displayCruiseSetSpeed" else "OFF"
                     }
                     val cruiseSublabel = when (telemetry.cruiseState) {
                         CruiseState.ACTIVE -> if (telemetry.cruiseSetSpeed > 0) "CRUISE SET" else "CRUISE"
@@ -520,10 +525,20 @@ fun DashScreenLandscape(
                             CruiseState.ON -> TextMain
                             CruiseState.OFF -> TextMuted
                         }
+                        val displayCruiseSetSpeed = if (telemetry.cruiseSetSpeed > 0 && telemetry.speedUnit == SpeedUnit.MPH) {
+                            com.kalaiselvan.ride.utils.UnitConversions.kmhToMph(telemetry.cruiseSetSpeed.toFloat()).toInt()
+                        } else {
+                            telemetry.cruiseSetSpeed
+                        }
                         val cruiseValueText = when (telemetry.cruiseState) {
-                            CruiseState.ACTIVE -> if (telemetry.cruiseSetSpeed > 0) "${telemetry.cruiseSetSpeed}" else "SET"
-                            CruiseState.ON -> if (telemetry.cruiseSetSpeed > 0) "${telemetry.cruiseSetSpeed}" else "READY"
-                            CruiseState.OFF -> if (telemetry.cruiseSetSpeed > 0) "${telemetry.cruiseSetSpeed}" else "OFF"
+                            CruiseState.ACTIVE -> if (displayCruiseSetSpeed > 0) "$displayCruiseSetSpeed" else "SET"
+                            CruiseState.ON -> if (displayCruiseSetSpeed > 0) "$displayCruiseSetSpeed" else "READY"
+                            CruiseState.OFF -> if (displayCruiseSetSpeed > 0) "$displayCruiseSetSpeed" else "OFF"
+                        }
+                        val cruiseSublabel = when (telemetry.cruiseState) {
+                            CruiseState.ACTIVE -> if (telemetry.cruiseSetSpeed > 0) "CRUISE SET" else "CRUISE"
+                            CruiseState.ON -> if (telemetry.cruiseSetSpeed > 0) "CRUISE RDY" else "CRUISE"
+                            CruiseState.OFF -> "CRUISE"
                         }
                         Text(
                             text = cruiseValueText,
@@ -534,7 +549,7 @@ fun DashScreenLandscape(
                             letterSpacing = 1.sp
                         )
                         Text(
-                            text = "CRUISE",
+                            text = cruiseSublabel,
                             color = TextMuted,
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold,
@@ -822,7 +837,7 @@ fun DashScreenLandscape(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         listOf("RAIN", "ROAD", "SPORT", "RIDER").forEach { mode ->
-                            val isActive = telemetry.ridingMode.isNotBlank() && telemetry.ridingMode.equals(mode, ignoreCase = true)
+                            val isActive = telemetry.ridingMode.isNotBlank() && telemetry.ridingMode.startsWith(mode, ignoreCase = true)
                             Text(
                                 text = mode,
                                 color = if (isActive) TextMain else TextMuted.copy(alpha = 0.35f),
@@ -860,7 +875,7 @@ fun DashScreenLandscape(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SatellitePod(value = if (telemetry.displayCoolantTemp > 0) "${telemetry.displayCoolantTemp}°" else "--°", label = "WATER", modifier = Modifier.size(54.dp))
+                    SatellitePod(value = if (telemetry.displayCoolantTemp > 0) "${telemetry.displayCoolantTemp}°" else "--°", label = "TEMP", modifier = Modifier.size(54.dp))
                     SatellitePod(value = if (telemetry.fuelPercent > 0) "${telemetry.fuelPercent}%" else "--%", label = "FUEL", modifier = Modifier.size(54.dp))
                     SatellitePod(value = if (telemetry.displayAirTemp > 0) "${telemetry.displayAirTemp}°" else "--°", label = "AIR", modifier = Modifier.size(54.dp))
                     SatellitePod(value = if (telemetry.batteryVolt > 0f) String.format(java.util.Locale.US, "%.1f", telemetry.batteryVolt) else "--", label = "VOLT", modifier = Modifier.size(54.dp))

@@ -260,6 +260,7 @@ object CrashAlertManager {
                 .setContentIntent(openPendingIntent)
                 .setFullScreenIntent(openPendingIntent, true)
                 .setOngoing(true)
+                .setOnlyAlertOnce(true)
                 .setAutoCancel(false)
                 .addAction(
                     0,
