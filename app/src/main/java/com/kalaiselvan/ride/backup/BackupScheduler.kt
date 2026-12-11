@@ -85,10 +85,13 @@ object BackupScheduler {
     /**
      * Checks if a scheduled backup is overdue (e.g. device was asleep/off at 2:00 AM) and runs it.
      */
-    fun checkAndRunScheduledBackup(context: Context) {
+    fun checkAndRunScheduledBackup(context: Context, onComplete: (() -> Unit)? = null) {
         val appPrefs = AppPreferences.getInstance(context)
         val prefs = appPrefs.userPreferences.value
-        if (!prefs.autoBackupEnabled || prefs.autoBackupFolderUri.isBlank()) return
+        if (!prefs.autoBackupEnabled || prefs.autoBackupFolderUri.isBlank()) {
+            onComplete?.invoke()
+            return
+        }
 
         val now = System.currentTimeMillis()
         val lastBackup = prefs.lastBackupTimestampMs
@@ -103,20 +106,27 @@ object BackupScheduler {
             if (!canProceed) {
                 LogStore.logEvent("BackupScheduler: encryption enabled without a stored password; skipping scheduled backup")
                 notifyBackupFailure(context, prefs.autoBackupFolderName)
+                onComplete?.invoke()
                 return
             }
             CoroutineScope(Dispatchers.IO).launch {
-                val uri = Uri.parse(prefs.autoBackupFolderUri)
-                val ok = BackupManager.performAutoBackupToDirectory(context, uri, pass)
-                if (ok) {
-                    appPrefs.setLastBackupTimestamp(System.currentTimeMillis())
-                    LogStore.logEvent("BackupScheduler: Scheduled backup completed successfully to ${prefs.autoBackupFolderName}")
-                    cancelBackupFailureNotification(context)
-                } else {
-                    LogStore.logEvent("BackupScheduler: Scheduled backup failed for folder ${prefs.autoBackupFolderName}")
-                    notifyBackupFailure(context, prefs.autoBackupFolderName)
+                try {
+                    val uri = Uri.parse(prefs.autoBackupFolderUri)
+                    val ok = BackupManager.performAutoBackupToDirectory(context, uri, pass)
+                    if (ok) {
+                        appPrefs.setLastBackupTimestamp(System.currentTimeMillis())
+                        LogStore.logEvent("BackupScheduler: Scheduled backup completed successfully to ${prefs.autoBackupFolderName}")
+                        cancelBackupFailureNotification(context)
+                    } else {
+                        LogStore.logEvent("BackupScheduler: Scheduled backup failed for folder ${prefs.autoBackupFolderName}")
+                        notifyBackupFailure(context, prefs.autoBackupFolderName)
+                    }
+                } finally {
+                    onComplete?.invoke()
                 }
             }
+        } else {
+            onComplete?.invoke()
         }
     }
 

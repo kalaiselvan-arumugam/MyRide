@@ -593,9 +593,9 @@ private fun ServiceRecordFormDialog(
     val odoError: String? = when {
         odoText.isNotBlank() && currentOdoValue <= 0.0 ->
             "ODO must be greater than 0 $distUnit"
-        odoText.isNotBlank() && maxPastOdoDisplay > 0.0 && currentOdoValue < maxPastOdoDisplay ->
+        odoText.isNotBlank() && maxPastOdoDisplay > 0.0 && currentOdoValue < kotlin.math.floor(maxPastOdoDisplay) ->
             "ODO cannot be less than previous record (${maxPastOdoDisplay.toInt()} $distUnit)"
-        odoText.isNotBlank() && minFutureOdoDisplay != null && currentOdoValue > minFutureOdoDisplay ->
+        odoText.isNotBlank() && minFutureOdoDisplay != null && currentOdoValue > kotlin.math.ceil(minFutureOdoDisplay) ->
             "ODO cannot be greater than subsequent record (${minFutureOdoDisplay.toInt()} $distUnit)"
         else -> null
     }

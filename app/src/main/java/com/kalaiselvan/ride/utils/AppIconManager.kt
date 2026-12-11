@@ -4,13 +4,12 @@ import android.content.Context
 
 /**
  * AppIconManager.
- * Dynamic activity-alias switching at runtime is disabled because modifying
- * activity-alias component state via PackageManager causes Android OS to destroy the
- * active activity and sever active Bluetooth GATT connections, triggering infinite
- * connect/disconnect loops.
+ * Runtime activity-alias toggling via PackageManager causes OEM launchers (HyperOS/OneUI)
+ * to drop home-screen shortcuts or recreate the active Activity during BLE transitions.
+ * Kept as a safe no-op to preserve shortcut stability and BLE connectivity.
  */
 object AppIconManager {
     fun updateIcon(context: Context, isConnected: Boolean) {
-        // No-op to preserve activity lifecycle and maintain rock-solid BLE connectivity.
+        // Intentional no-op: keep launcher icon alias stable.
     }
 }

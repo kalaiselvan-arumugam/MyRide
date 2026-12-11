@@ -4,6 +4,7 @@ import com.kalaiselvan.ride.navigation.ActiveCurveAlert
 import com.kalaiselvan.ride.navigation.CurveAlertLevel
 import com.kalaiselvan.ride.navigation.CurveDirection
 import com.kalaiselvan.ride.navigation.CurveSeverity
+import com.kalaiselvan.ride.preferences.SpeedUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -69,5 +70,20 @@ class AudioAlertManagerTest {
         assertTrue(AudioAlertManager.shouldSpeakCurve(queuedCurves = 0))
         assertTrue(AudioAlertManager.shouldSpeakCurve(queuedCurves = 1))
         assertFalse(AudioAlertManager.shouldSpeakCurve(queuedCurves = 2))
+    }
+
+    @Test
+    fun `formatCurveTtsPhrase formats imperial feet and miles in MPH mode`() {
+        val nearFeet = AudioAlertManager.formatCurveTtsPhrase(
+            alert(CurveSeverity.SHARP, CurveAlertLevel.STANDARD, 120, CurveDirection.RIGHT),
+            SpeedUnit.MPH
+        )
+        assertEquals("Sharp right curve in 400 feet", nearFeet)
+
+        val farMiles = AudioAlertManager.formatCurveTtsPhrase(
+            alert(CurveSeverity.MODERATE, CurveAlertLevel.URGENT, 805, CurveDirection.LEFT),
+            SpeedUnit.MPH
+        )
+        assertEquals("Curve left in 0.5 miles, slow down", farMiles)
     }
 }

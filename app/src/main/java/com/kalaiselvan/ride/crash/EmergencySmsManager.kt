@@ -38,8 +38,8 @@ object EmergencySmsManager {
             val sm = context.getSystemService(SubscriptionManager::class.java) ?: return emptyList()
             val subs: List<SubscriptionInfo> = sm.activeSubscriptionInfoList ?: return emptyList()
             subs.map { info ->
-                var num = ""
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                var num = com.kalaiselvan.ride.preferences.AppPreferences.getInstance(context).getSimPhoneOverride(info.subscriptionId)
+                if (num.isBlank() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     try {
                         num = sm.getPhoneNumber(info.subscriptionId)
                     } catch (_: Exception) {}
@@ -55,9 +55,7 @@ object EmergencySmsManager {
                         num = subTm?.line1Number ?: ""
                     } catch (_: Exception) {}
                 }
-                if (num.isBlank()) {
-                    num = com.kalaiselvan.ride.preferences.AppPreferences.getInstance(context).getSimPhoneOverride(info.subscriptionId)
-                }
+                // Override already checked first above; no fallback needed.
 
                 val carrier = info.carrierName?.toString()?.trim() ?: ""
                 val display = info.displayName?.toString()?.trim() ?: ""

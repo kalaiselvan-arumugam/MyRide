@@ -241,7 +241,7 @@ fun SatellitesRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        SatellitePod(value = if (coolantTemp > 0) "$coolantTemp°" else "--°", label = "WATER")
+        SatellitePod(value = if (coolantTemp > 0) "$coolantTemp°" else "--°", label = "TEMP")
         SatellitePod(value = if (fuelPercent > 0) "$fuelPercent%" else "--%", label = "FUEL")
         SatellitePod(value = if (airTemp > 0) "$airTemp°" else "--°", label = "AIR")
         SatellitePod(value = if (batteryVolt > 0f) String.format(java.util.Locale.US, "%.1f", batteryVolt) else "--", label = "VOLT")
@@ -416,7 +416,7 @@ fun SessionSummaryCard(
             SummaryMetricItem("${telemetry.sessionMaxLeanR.toInt()}°", "RIGHT LEAN")
             SummaryMetricItem(String.format(java.util.Locale.US, "%.1f°", telemetry.sessionMaxWheelie), "WHEELIE")
             SummaryMetricItem(String.format(java.util.Locale.US, "%.1f°", telemetry.sessionMaxStoppie), "STOPPIE")
-            val gForceDisplay = if (telemetry.isBtConnected && telemetry.sessionMaxG > 0f) String.format(java.util.Locale.US, "%.2fG", telemetry.sessionMaxG) else "--"
+            val gForceDisplay = if (telemetry.sessionMaxG > 0f) String.format(java.util.Locale.US, "%.2fG", telemetry.sessionMaxG) else "--"
             SummaryMetricItem(gForceDisplay, "G-FORCE")
         }
     }

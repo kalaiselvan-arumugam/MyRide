@@ -1,10 +1,20 @@
 package com.kalaiselvan.ride.navigation
 
+import com.kalaiselvan.ride.preferences.SpeedUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OlaNavEngineGeometryTest {
+
+    @Test
+    fun `formatVoiceDistance formats metric and imperial cues accurately`() {
+        assertEquals("about 200 meters", OlaNavEngine.formatVoiceDistance(200, SpeedUnit.KMH, approx = true))
+        assertEquals("50 meters", OlaNavEngine.formatVoiceDistance(50, SpeedUnit.KMH, approx = false))
+        assertEquals("about 650 feet", OlaNavEngine.formatVoiceDistance(200, SpeedUnit.MPH, approx = true))
+        assertEquals("150 feet", OlaNavEngine.formatVoiceDistance(50, SpeedUnit.MPH, approx = false))
+        assertEquals("about 0.5 miles", OlaNavEngine.formatVoiceDistance(805, SpeedUnit.MPH, approx = true))
+    }
 
     @Test
     fun `calculateRemainingDistanceMeters includes target step and starts near full route distance`() {

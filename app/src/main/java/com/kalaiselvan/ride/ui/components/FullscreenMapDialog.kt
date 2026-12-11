@@ -127,10 +127,11 @@ fun FullscreenMapDialog(
                             .clickable { onDismiss() },
                         contentAlignment = Alignment.Center
                     ) {
+                        val closeColor = TextMain
                         Canvas(modifier = Modifier.size(11.dp)) {
                             val strokeW = 1.8.dp.toPx()
-                            drawLine(color = Color.White, start = Offset(0f, 0f), end = Offset(size.width, size.height), strokeWidth = strokeW, cap = StrokeCap.Round)
-                            drawLine(color = Color.White, start = Offset(0f, size.height), end = Offset(size.width, 0f), strokeWidth = strokeW, cap = StrokeCap.Round)
+                            drawLine(color = closeColor, start = Offset(0f, 0f), end = Offset(size.width, size.height), strokeWidth = strokeW, cap = StrokeCap.Round)
+                            drawLine(color = closeColor, start = Offset(0f, size.height), end = Offset(size.width, 0f), strokeWidth = strokeW, cap = StrokeCap.Round)
                         }
                     }
                 }

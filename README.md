@@ -7,7 +7,7 @@
 [![Connectivity](https://img.shields.io/badge/BLE-Bluetooth%205.0%20GATT-0082FC?logo=bluetooth&logoColor=white)](https://www.bluetooth.com)
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen?logo=gradle)](https://github.com/kalaiselvan-a/MyRide)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.0.21-green.svg)](https://github.com/kalaiselvan-a/MyRide/releases)
+[![Release](https://img.shields.io/badge/Release-v1.0.23-green.svg)](https://github.com/kalaiselvan-a/MyRide/releases)
 
 > **Notice**: MyRide is an independent, community-developed companion application for motorcycle riders. It is **not** an official product of, nor affiliated with, Kawasaki Heavy Industries, Ltd., Kawasaki Motors Corp., or any of their regional subsidiaries.
 
@@ -38,7 +38,69 @@ MyRide is **local-first** (no proprietary MyRide cloud backend or user account):
 
 ---
 
+## Screenshots & App Tour
+
+### 1. Live Cockpit Dashboard (`DASH`)
+Real-time tachometer, speed, gear indicator, lean angle, ride modes, coolant/air temperature (`TEMP`/`AIR`), fuel, voltage, and last session summary.
+
+<p align="center">
+  <img src="docs/images/dash.jpeg" alt="MyRide Live Cockpit Dashboard" width="300">
+</p>
+
+### 2. Maps & Turn-by-Turn Navigation (`MAP`)
+Search destinations or share locations from external apps, preview fastest/alternate routes with estimated time and maneuvers, and launch live turn-by-turn guidance with speed limits, curve-ahead alerts, and TFT streaming.
+
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/images/maps.jpeg" alt="Route Preview on Ola Maps" width="280"><br/><sub><b>Route Preview</b></sub></td>
+    <td align="center"><img src="docs/images/navigation_start.jpeg" alt="Active Turn-by-Turn Navigation" width="280"><br/><sub><b>Active Navigation HUD</b></sub></td>
+  </tr>
+</table>
+
+### 3. Maintenance & Service Log (`SERVICE`)
+Track service history, parts/labour costs, odometer intervals, upcoming due reminders, and attached receipt photos.
+
+<p align="center">
+  <img src="docs/images/maintenance.jpeg" alt="Maintenance and Service Log" width="300">
+</p>
+
+### 4. Ride History & Telemetry Heatmaps (`RIDES`)
+Review every recorded ride with distance, duration, top/average speed, lean angles, G-force, and fuel economy, plus interactive GPS route heatmaps colored by **Speed** and **Lean Angle**.
+
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/images/ride_history.jpeg" alt="Ride History Summary" width="230"><br/><sub><b>Ride Summary</b></sub></td>
+    <td align="center"><img src="docs/images/ride_speed.jpeg" alt="Ride Speed Heatmap" width="230"><br/><sub><b>Speed Heatmap</b></sub></td>
+    <td align="center"><img src="docs/images/ride_lean.jpeg" alt="Ride Lean Angle Heatmap" width="230"><br/><sub><b>Lean Angle Heatmap</b></sub></td>
+  </tr>
+</table>
+
+### 5. Personal Records & Achievements (`ACHIEVE`)
+Lifetime riding benchmarks including `0–100 km/h` / `0–60 mph` sprint times, max G-force, left/right lean angles, wheelie/stoppie peaks, and longest ride records.
+
+<p align="center">
+  <img src="docs/images/personal_records.jpeg" alt="Personal Records and Achievements" width="300">
+</p>
+
+### 6. Parked Bike Finder ("Take Me to the Bike")
+Automatically remembers your motorcycle's last GPS parking spot on ignition-off / BLE disconnect and guides you back with live distance and compass bearing.
+
+<p align="center">
+  <img src="docs/images/take_me_to_the_bike.jpeg" alt="Take Me to the Bike Finder" width="300">
+</p>
+
+### 7. Motorcycle TFT Cluster Mirroring
+Live turn-by-turn maneuver arrows, distance countdowns, call/SMS alerts, and phone battery status streamed directly to the Kawasaki Z900 TFT display over BLE.
+
+<p align="center">
+  <img src="docs/images/tft.png" alt="Kawasaki Z900 TFT Cluster Mirroring" width="480">
+</p>
+
+---
+
 ## Table of Contents
+
+0. [Screenshots & App Tour](#screenshots--app-tour)
 
 1. [Compatibility & Hardware Requirements](#1-compatibility--hardware-requirements)
 2. [Getting Started & Installation](#2-getting-started--installation)
@@ -88,7 +150,6 @@ MyRide is **local-first** (no proprietary MyRide cloud backend or user account):
 12. [Settings, Security & Encrypted Backups](#12-settings-security--encrypted-backups)
     - [Encrypted Backups (AES-GCM / PBKDF2)](#encrypted-backups)
     - [Verified In-App Updates](#verified-in-app-updates)
-    - [Dynamic Home Screen Launcher Icon](#dynamic-home-screen-launcher-icon)
 13. [Developer & Diagnostics Screen (DEV)](#13-developer--diagnostics-screen-dev)
 14. [Troubleshooting & FAQ](#14-troubleshooting--faq)
 15. [Safety, Legal & Privacy Disclaimers](#15-safety-legal--privacy-disclaimers)
@@ -526,11 +587,6 @@ Export your complete riding records, service history, and attached invoice image
 
 ### Verified In-App Updates
 In-app updates from GitHub Releases enforce `https://` GitHub host allowlisting, SHA-256 digest verification (when provided by GitHub's release API), and signing-certificate matching against the currently installed app before launching Android's package installer.
-
-### Dynamic Home Screen Launcher Icon
-The app's launcher icon adapts dynamically:
-* **Blue Helmet**: Connected and communicating with your motorcycle.
-* **Gray Helmet**: Disconnected / standby mode.
 
 ---
 

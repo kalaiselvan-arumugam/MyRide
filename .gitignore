@@ -84,3 +84,6 @@ cleanup.md
 release/
 audio_preview/
 generate_audio.py
+
+# Local log captures (adb / in-app export)
+logs/

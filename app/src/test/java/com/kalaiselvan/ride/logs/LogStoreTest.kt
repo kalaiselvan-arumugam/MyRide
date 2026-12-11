@@ -41,4 +41,14 @@ class LogStoreTest {
         assertEquals("4A", LogStore.hexFrames.value.first().frameId)
         LogStore.isHexInspectionEnabled = false
     }
+
+    @Test
+    fun `logError sanitizes API keys inside exception stack trace`() {
+        LogStore.clearSystemLogs()
+        val ex = IllegalStateException("Request failed for https://api.olamaps.io/route?api_key=secretXYZ99")
+        LogStore.logError("OlaMaps", "Route request failed", ex)
+        val rendered = LogStore.systemLogs.value.first()
+        assertFalse(rendered.contains("secretXYZ99"))
+        assertTrue(rendered.contains("api_key=[REDACTED]"))
+    }
 }

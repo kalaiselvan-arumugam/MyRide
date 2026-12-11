@@ -113,6 +113,8 @@ data class UserPreferences(
     val topSpeedDate: String = "",
     val zeroToHundredSec: Float = 0f,
     val zeroToHundredDate: String = "",
+    val zeroToSixtyMphSec: Float = 0f,
+    val zeroToSixtyMphDate: String = "",
     val maxGForce: Float = 0f,
     val maxGForceDate: String = "",
     val maxLeanLeft: Float = 0f,
@@ -238,6 +240,8 @@ class AppPreferences private constructor(context: Context) {
         private const val KEY_TOP_SPEED_DATE = "top_speed_date"
         private const val KEY_ZERO_HUNDRED = "zero_hundred"
         private const val KEY_ZERO_HUNDRED_DATE = "zero_hundred_date"
+        private const val KEY_ZERO_SIXTY = "zero_sixty"
+        private const val KEY_ZERO_SIXTY_DATE = "zero_sixty_date"
         private const val KEY_MAX_G = "max_g"
         private const val KEY_MAX_G_DATE = "max_g_date"
         private const val KEY_MAX_LEAN_L = "max_lean_l"
@@ -360,6 +364,7 @@ class AppPreferences private constructor(context: Context) {
         private val ACHIEVEMENT_BACKUP_FIELDS = listOf(
             AchievementBackupField("topSpeedKmh", "topSpeedDate", KEY_TOP_SPEED, KEY_TOP_SPEED_DATE),
             AchievementBackupField("zeroToHundredSec", "zeroToHundredDate", KEY_ZERO_HUNDRED, KEY_ZERO_HUNDRED_DATE),
+            AchievementBackupField("zeroToSixtyMphSec", "zeroToSixtyMphDate", KEY_ZERO_SIXTY, KEY_ZERO_SIXTY_DATE),
             AchievementBackupField("maxGForce", "maxGForceDate", KEY_MAX_G, KEY_MAX_G_DATE),
             AchievementBackupField("maxLeanLeft", "maxLeanLeftDate", KEY_MAX_LEAN_L, KEY_MAX_LEAN_L_DATE),
             AchievementBackupField("maxLeanRight", "maxLeanRightDate", KEY_MAX_LEAN_R, KEY_MAX_LEAN_R_DATE),
@@ -415,6 +420,8 @@ class AppPreferences private constructor(context: Context) {
             topSpeedDate = if (cleanTopSpeed > 0f) (prefs.getString(KEY_TOP_SPEED_DATE, "") ?: "") else "",
             zeroToHundredSec = prefs.getFloat(KEY_ZERO_HUNDRED, 0f),
             zeroToHundredDate = prefs.getString(KEY_ZERO_HUNDRED_DATE, "") ?: "",
+            zeroToSixtyMphSec = prefs.getFloat(KEY_ZERO_SIXTY, 0f),
+            zeroToSixtyMphDate = prefs.getString(KEY_ZERO_SIXTY_DATE, "") ?: "",
             maxGForce = prefs.getFloat(KEY_MAX_G, 0f),
             maxGForceDate = prefs.getString(KEY_MAX_G_DATE, "") ?: "",
             maxLeanLeft = prefs.getFloat(KEY_MAX_LEAN_L, 0f),
@@ -530,6 +537,19 @@ class AppPreferences private constructor(context: Context) {
         if (mac.isBlank()) return
         prefs.edit().putString(KEY_LAST_BIKE_MAC, mac).apply()
         _userPreferences.value = _userPreferences.value.copy(lastBikeMac = mac)
+    }
+
+    fun clearLastBike() {
+        prefs.edit()
+            .remove(KEY_LAST_BIKE_MAC)
+            .remove(KEY_BIKE_MODEL_NAME)
+            .remove(KEY_BIKE_VIN)
+            .apply()
+        _userPreferences.value = _userPreferences.value.copy(
+            lastBikeMac = "",
+            bikeModelName = "",
+            bikeVin = ""
+        )
     }
 
     fun setFirstLaunchPromptShown(shown: Boolean = true) {
@@ -818,6 +838,22 @@ class AppPreferences private constructor(context: Context) {
         }
     }
 
+    fun updateZeroToSixtyMph(timeSec: Float) {
+        val currentBest = _userPreferences.value.zeroToSixtyMphSec
+        if (timeSec in 1.5f..20.0f && (currentBest <= 0f || timeSec < currentBest)) {
+            val dateStr = SimpleDateFormat("dd MMM, yyyy HH:mm", Locale.getDefault()).format(Date())
+            prefs.edit()
+                .putFloat(KEY_ZERO_SIXTY, timeSec)
+                .putString(KEY_ZERO_SIXTY_DATE, dateStr)
+                .apply()
+            _userPreferences.value = _userPreferences.value.copy(
+                zeroToSixtyMphSec = timeSec,
+                zeroToSixtyMphDate = dateStr
+            )
+            com.kalaiselvan.ride.logs.LogStore.logEvent("AppPreferences: Recorded new fastest 0-60 MPH sprint: ${String.format(Locale.US, "%.2f", timeSec)}s on $dateStr")
+        }
+    }
+
     fun updateMaxG(g: Float) {
         if (g in 0.1f..4.0f && g > _userPreferences.value.maxGForce) {
             val dateStr = SimpleDateFormat("dd MMM, yyyy HH:mm", Locale.getDefault()).format(Date())
@@ -975,15 +1011,16 @@ class AppPreferences private constructor(context: Context) {
         )
         }
 
-    /** Reset all achievement data to default (zero/empty) */
+    /** Reset all achievement data to default (zero/empty) while keeping Ride History intact. */
     fun resetAchievements() {
-        com.kalaiselvan.ride.logs.RideSessionRecorder.clearCompletedSessions()
         // Remove stored achievement keys
         prefs.edit()
             .remove(KEY_TOP_SPEED)
             .remove(KEY_TOP_SPEED_DATE)
             .remove(KEY_ZERO_HUNDRED)
             .remove(KEY_ZERO_HUNDRED_DATE)
+            .remove(KEY_ZERO_SIXTY)
+            .remove(KEY_ZERO_SIXTY_DATE)
             .remove(KEY_MAX_G)
             .remove(KEY_MAX_G_DATE)
             .remove(KEY_MAX_LEAN_L)
@@ -1006,6 +1043,8 @@ class AppPreferences private constructor(context: Context) {
             topSpeedDate = "",
             zeroToHundredSec = 0f,
             zeroToHundredDate = "",
+            zeroToSixtyMphSec = 0f,
+            zeroToSixtyMphDate = "",
             maxGForce = 0f,
             maxGForceDate = "",
             maxLeanLeft = 0f,
@@ -1153,12 +1192,18 @@ class AppPreferences private constructor(context: Context) {
         val json = _userPreferences.value.crashEmergencyContacts
         return try {
             val arr = org.json.JSONArray(json)
-            (0 until arr.length()).map { i ->
-                val obj = arr.getJSONObject(i)
-                EmergencyContact(
-                    name = obj.optString("name", ""),
-                    number = obj.optString("number", "")
-                )
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.optJSONObject(i)
+                if (obj != null) {
+                    val number = obj.optString("number", "")
+                    if (number.isBlank()) null else EmergencyContact(
+                        name = obj.optString("name", ""),
+                        number = number
+                    )
+                } else {
+                    val number = arr.optString(i, "")
+                    if (number.isBlank()) null else EmergencyContact(name = "", number = number)
+                }
             }
         } catch (_: Exception) { emptyList() }
     }
@@ -1238,6 +1283,8 @@ class AppPreferences private constructor(context: Context) {
             put("topSpeedDate", p.topSpeedDate)
             put("zeroToHundredSec", p.zeroToHundredSec.toDouble())
             put("zeroToHundredDate", p.zeroToHundredDate)
+            put("zeroToSixtyMphSec", p.zeroToSixtyMphSec.toDouble())
+            put("zeroToSixtyMphDate", p.zeroToSixtyMphDate)
             put("maxGForce", p.maxGForce.toDouble())
             put("maxGForceDate", p.maxGForceDate)
             put("maxLeanLeft", p.maxLeanLeft.toDouble())
@@ -1502,8 +1549,8 @@ class AppPreferences private constructor(context: Context) {
     }
 
     internal fun validatePhoneNumber(raw: String): String? {
-        val cleaned = raw.replace(" ", "").replace("-", "").trim()
-        return if (Regex("""^\+?[1-9]\d{6,14}$""").matches(cleaned)) cleaned else null
+        val cleaned = raw.replace(Regex("""[\s\-()]"""), "").trim()
+        return if (Regex("""^\+?[0-9]\d{6,14}$""").matches(cleaned)) cleaned else null
     }
 
     internal fun validateContactsJson(raw: String): String? {
@@ -1511,8 +1558,17 @@ class AppPreferences private constructor(context: Context) {
             val arr = org.json.JSONArray(raw)
             val valid = org.json.JSONArray()
             for (i in 0 until arr.length().coerceAtMost(5)) {
-                val item = arr.optString(i, "")
-                validatePhoneNumber(item)?.let { valid.put(it) }
+                val obj = arr.optJSONObject(i)
+                if (obj != null) {
+                    validatePhoneNumber(obj.optString("number", ""))?.let { validNum ->
+                        valid.put(org.json.JSONObject().apply {
+                            put("name", obj.optString("name", "").trim().take(60))
+                            put("number", validNum)
+                        })
+                    }
+                } else {
+                    validatePhoneNumber(arr.optString(i, ""))?.let { valid.put(it) }
+                }
             }
             if (valid.length() > 0 || arr.length() == 0) valid.toString() else null
         } catch (_: Exception) {

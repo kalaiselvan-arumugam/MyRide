@@ -117,12 +117,4 @@ object BikeModelDecoder {
         }
     }
 
-    private fun sanitizeFallback(raw: String?): String {
-        if (raw.isNullOrBlank()) return ""
-        return raw
-            .replace('_', ' ')
-            .replace('-', ' ')
-            .trim()
-            .uppercase()
-    }
 }

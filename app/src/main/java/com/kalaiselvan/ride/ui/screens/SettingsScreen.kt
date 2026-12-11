@@ -127,6 +127,7 @@ fun SettingsScreen(
     var showRiderNameDialog by remember { mutableStateOf(false) }
     var riderNameInput by remember { mutableStateOf(userPrefs.riderName) }
     var showResetAchievementsDialog by remember { mutableStateOf(false) }
+    var showForgetBikeDialog by remember { mutableStateOf(false) }
 
     // Crash Detection / Experimental state
     var availableSims by remember { mutableStateOf<List<SimInfo>>(emptyList()) }
@@ -161,19 +162,25 @@ fun SettingsScreen(
         }
     }
 
+    var hasAutoPromptedPhoneNumbers by remember { mutableStateOf(false) }
     LaunchedEffect(userPrefs.crashDetectionEnabled) {
         if (userPrefs.crashDetectionEnabled) {
             val hasPhoneNumbers = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_NUMBERS) == PackageManager.PERMISSION_GRANTED
             } else true
             if (!hasPhoneNumbers && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                crashPermissionLauncher.launch(
-                    arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_PHONE_NUMBERS)
-                )
+                if (!hasAutoPromptedPhoneNumbers) {
+                    hasAutoPromptedPhoneNumbers = true
+                    crashPermissionLauncher.launch(
+                        arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_PHONE_NUMBERS)
+                    )
+                }
             } else {
                 availableSims = EmergencySmsManager.getAvailableSims(context)
             }
             crashContacts = appPrefs.getCrashEmergencyContacts()
+        } else {
+            hasAutoPromptedPhoneNumbers = false
         }
     }
 
@@ -227,6 +234,7 @@ fun SettingsScreen(
     var confirmPasswordInput by remember { mutableStateOf("") }
     var passwordError by remember { mutableStateOf<String?>(null) }
     var pendingScheduleAfterConfig by remember { mutableStateOf<BackupSchedule?>(null) }
+    var pendingManualBackupAfterPassword by remember { mutableStateOf(false) }
 
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
     var showRestorePasswordDialog by remember { mutableStateOf(false) }
@@ -454,16 +462,22 @@ fun SettingsScreen(
                         .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                // Check permissions dynamically
-                val isBtGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                fun checkBtGrantedNow(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
-                            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
                 } else {
-                    true
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                 }
+                fun checkLocationGrantedNow(): Boolean =
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                fun checkBatteryIgnoredNow(): Boolean =
+                    (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isIgnoringBatteryOptimizations(context.packageName) == true
 
-                val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                val isBatteryIgnored = powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
+                var isBtGranted by remember { mutableStateOf(checkBtGrantedNow()) }
+                var isLocationGranted by remember { mutableStateOf(checkLocationGrantedNow()) }
+                var isBatteryIgnored by remember { mutableStateOf(checkBatteryIgnoredNow()) }
+                var isPopUpGranted by remember { mutableStateOf(DeviceUtils.isXiaomiPopUpGranted(context)) }
+                var isCompanionLinked by remember { mutableStateOf(com.kalaiselvan.ride.bluetooth.BikePresenceService.isAssociated(context)) }
 
                 var isCameraGranted by remember {
                     mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
@@ -475,12 +489,24 @@ fun SettingsScreen(
                     isCameraGranted = granted
                 }
 
+                val settingsLocationLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestMultiplePermissions()
+                ) {
+                    isLocationGranted = checkLocationGrantedNow()
+                    isBtGranted = checkBtGrantedNow()
+                }
+
                 val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
                 DisposableEffect(lifecycleOwner) {
                     val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
                         if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                            isBtGranted = checkBtGrantedNow()
+                            isLocationGranted = checkLocationGrantedNow()
+                            isBatteryIgnored = checkBatteryIgnoredNow()
                             isCameraGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                             isNotifListenerEnabled = isNotificationServiceEnabled(context)
+                            isPopUpGranted = DeviceUtils.isXiaomiPopUpGranted(context)
+                            isCompanionLinked = com.kalaiselvan.ride.bluetooth.BikePresenceService.isAssociated(context)
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
@@ -489,13 +515,37 @@ fun SettingsScreen(
 
                 PermissionRow(
                     title = "Bluetooth & Nearby Devices",
-                    subtitle = "Required for bike TFT and ECU connection",
+                    subtitle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "Required for bike TFT and ECU connection" else "Requires Location permission for BLE scan",
                     isGranted = isBtGranted,
                     onClick = {
-                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                            data = Uri.fromParts("package", context.packageName, null)
+                        try {
+                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.fromParts("package", context.packageName, null)
+                            }
+                            context.startActivity(intent)
+                        } catch (_: Exception) {
+                            Toast.makeText(context, "Unable to open App Settings", Toast.LENGTH_SHORT).show()
                         }
-                        context.startActivity(intent)
+                    }
+                )
+
+                PermissionRow(
+                    title = "Location (GPS & BLE Scan)",
+                    subtitle = "Required for navigation, ride tracking & parked location",
+                    isGranted = isLocationGranted,
+                    onClick = {
+                        if (!isLocationGranted) {
+                            settingsLocationLauncher.launch(
+                                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                            )
+                        } else {
+                            try {
+                                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                    data = Uri.fromParts("package", context.packageName, null)
+                                }
+                                context.startActivity(intent)
+                            } catch (_: Exception) {}
+                        }
                     }
                 )
 
@@ -504,8 +554,11 @@ fun SettingsScreen(
                     subtitle = "Mirrors calls, SMS & turn-by-turn navigation to motorcycle display",
                     isGranted = isNotifListenerEnabled,
                     onClick = {
-                        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                        context.startActivity(intent)
+                        try {
+                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        } catch (_: Exception) {
+                            Toast.makeText(context, "Open Settings > Notifications > Notification access", Toast.LENGTH_LONG).show()
+                        }
                     }
                 )
 
@@ -514,10 +567,14 @@ fun SettingsScreen(
                     subtitle = "Prevents Android from stopping telemetry in pocket",
                     isGranted = isBatteryIgnored,
                     onClick = {
-                        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                            data = Uri.parse("package:${context.packageName}")
+                        try {
+                            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                data = Uri.parse("package:${context.packageName}")
+                            }
+                            context.startActivity(intent)
+                        } catch (_: Exception) {
+                            Toast.makeText(context, "Disable battery optimization in Android App Info", Toast.LENGTH_LONG).show()
                         }
-                        context.startActivity(intent)
                     }
                 )
 
@@ -539,7 +596,6 @@ fun SettingsScreen(
 
                 // Show HyperOS Pop-up Windows setting ONLY on Xiaomi / HyperOS / MIUI devices
                 if (DeviceUtils.isXiaomiOrHyperOs()) {
-                    val isPopUpGranted = DeviceUtils.isXiaomiPopUpGranted(context)
                     PermissionRow(
                         title = "HyperOS Pop-up Windows (Auto-Open)",
                         subtitle = "Enables app to open to screen when ignition turns ON",
@@ -548,28 +604,51 @@ fun SettingsScreen(
                     )
                 }
 
-                val isCompanionLinked = remember { mutableStateOf(com.kalaiselvan.ride.bluetooth.BikePresenceService.isAssociated(context)) }
+                val supportsCompanion = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
 
                 PermissionRow(
                     title = "Ignition Auto-Connect (Hardware Standby)",
-                    subtitle = if (isCompanionLinked.value) "Active via OS Companion + Hardware BLE Scanner" else "Active via Hardware BLE Scanner",
+                    subtitle = when {
+                        !supportsCompanion -> "Active via Hardware BLE Scanner (OS Companion requires Android 12+)"
+                        isCompanionLinked -> "Active via OS Companion + Hardware BLE Scanner"
+                        else -> "Active via Hardware BLE Scanner"
+                    },
                     isGranted = true,
                     onClick = {
-                        val activity = context as? android.app.Activity
-                        if (activity != null) {
-                            if (!isCompanionLinked.value) {
-                                com.kalaiselvan.ride.bluetooth.BikePresenceService.associate(activity) {
-                                    isCompanionLinked.value = true
-                                    Toast.makeText(context, "Bike linked for automatic pocket connection!", Toast.LENGTH_LONG).show()
+                        if (!supportsCompanion) {
+                            Toast.makeText(
+                                context,
+                                "Hardware BLE Scanner active — OS Companion requires Android 12+",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            val activity = context as? android.app.Activity
+                            if (activity != null) {
+                                if (!isCompanionLinked) {
+                                    com.kalaiselvan.ride.bluetooth.BikePresenceService.associate(activity) {
+                                        isCompanionLinked = true
+                                        Toast.makeText(context, "Bike linked for automatic pocket connection!", Toast.LENGTH_LONG).show()
+                                    }
+                                } else {
+                                    com.kalaiselvan.ride.bluetooth.BikePresenceService.disassociate(context)
+                                    isCompanionLinked = false
+                                    Toast.makeText(context, "Companion link removed", Toast.LENGTH_SHORT).show()
                                 }
-                            } else {
-                                com.kalaiselvan.ride.bluetooth.BikePresenceService.disassociate(context)
-                                isCompanionLinked.value = false
-                                Toast.makeText(context, "Companion link removed", Toast.LENGTH_SHORT).show()
                             }
                         }
                     }
                 )
+
+                if (userPrefs.lastBikeMac.isNotBlank()) {
+                    val bikeLabel = userPrefs.bikeModelName.ifBlank { "Saved Motorcycle" }
+                    val maskedMac = "••:${userPrefs.lastBikeMac.takeLast(5)}"
+                    PermissionRow(
+                        title = "Forget / Switch Paired Bike",
+                        subtitle = "$bikeLabel ($maskedMac) — Tap to clear and scan another bike",
+                        isGranted = true,
+                        onClick = { showForgetBikeDialog = true }
+                    )
+                }
             }
         }
         }
@@ -1037,17 +1116,6 @@ fun SettingsScreen(
                     checked = userPrefs.turnByTurnNav,
                     onCheckedChange = { appPrefs.setTurnByTurnNav(it) }
                 )
-
-                if (userPrefs.turnByTurnNav) {
-                    Divider()
-
-                    SettingToggleRow(
-                        label = "Turn-by-Turn Voice",
-                        subtitle = "Spoken turn & arrival cues (headset only)",
-                        checked = userPrefs.navigationVoiceEnabled,
-                        onCheckedChange = { appPrefs.setNavigationVoiceEnabled(it) }
-                    )
-                }
 
                 // ── Navigation Source Dropdown (Gated by turnByTurnNav) ──
                 var isNavSourceDropdownExpanded by remember { mutableStateOf(false) }
@@ -1612,6 +1680,8 @@ fun SettingsScreen(
                                     passwordInput = ""
                                     confirmPasswordInput = ""
                                     passwordError = null
+                                    pendingScheduleAfterConfig = null
+                                    pendingManualBackupAfterPassword = false
                                     showSetPasswordDialog = true
                                 }
                                 .padding(vertical = 2.dp, horizontal = 4.dp)
@@ -1634,10 +1704,12 @@ fun SettingsScreen(
                             .background(if (theme.isLight) Color(0x1F00C853) else Color(0x1400E676))
                             .border(1.dp, if (theme.isLight) Color(0x4D00C853) else Color(0x3300E676), RoundedCornerShape(12.dp))
                             .clickable(enabled = !isBackingUp) {
-                                if (appPrefs.getAutoBackupPassword().isBlank()) {
+                                if (userPrefs.autoBackupEncrypt && appPrefs.getAutoBackupPassword().isBlank()) {
                                     passwordInput = ""
                                     confirmPasswordInput = ""
                                     passwordError = null
+                                    pendingScheduleAfterConfig = null
+                                    pendingManualBackupAfterPassword = true
                                     showSetPasswordDialog = true
                                     Toast.makeText(context, "Please set a backup password first", Toast.LENGTH_SHORT).show()
                                 } else {
@@ -1866,7 +1938,33 @@ fun SettingsScreen(
                                         Text(text = "SIM card used to send emergency SMS", color = TextMuted, fontSize = 10.sp)
                                     }
 
-                                    Box {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (selectedSim != null) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(ChipBg)
+                                                    .border(1.dp, ChipBorder, RoundedCornerShape(8.dp))
+                                                    .clickable {
+                                                        simNumberSubIdToEdit = selectedSim.subscriptionId
+                                                        simNumberInput = selectedSim.number
+                                                        showEditSimNumberDialog = true
+                                                    }
+                                                    .padding(7.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                FlatIcon(
+                                                    type = FlatIconType.EDIT,
+                                                    tint = TextMuted,
+                                                    size = 13.dp
+                                                )
+                                            }
+                                        }
+
+                                        Box {
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(8.dp))
@@ -1929,6 +2027,7 @@ fun SettingsScreen(
                                                 )
                                             }
                                         }
+                                    }
                                     }
                                 }
                             }
@@ -2245,6 +2344,47 @@ fun SettingsScreen(
                 ) {
                     Divider()
 
+                    // Curve Ahead Alerts (always visible: pocket vibration works even when audio alerts are OFF)
+                    SettingToggleRow(
+                        label = "Curve Ahead Alerts",
+                        subtitle = "Pocket vibration works anytime; earphones/helmet audio plays when Enable Audio Alerts is ON",
+                        checked = userPrefs.curveAheadAlert,
+                        onCheckedChange = { appPrefs.setCurveAheadAlert(it) }
+                    )
+
+                    if (userPrefs.curveAheadAlert) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Curve Sensitivity", color = TextMuted, fontSize = 12.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(1 to "Relaxed", 2 to "Standard", 3 to "Sporty").forEach { (level, name) ->
+                                    val isSelected = userPrefs.curveSensitivity == level
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(if (isSelected) (if (theme.isLight) Color(0xFF00C853) else AccentGreen) else ChipBg)
+                                            .clickable { appPrefs.setCurveSensitivity(level) }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = name,
+                                            color = if (isSelected) (if (theme.isLight) Color.White else Color.Black) else TextMuted,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Divider()
+
                     // Master Audio Alerts Toggle
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -2276,6 +2416,13 @@ fun SettingsScreen(
                         ) {
                             Divider()
 
+                            SettingToggleRow(
+                                label = "Turn-by-Turn Voice",
+                                subtitle = "Turn & arrival cues in earphones/helmet",
+                                checked = userPrefs.navigationVoiceEnabled,
+                                onCheckedChange = { appPrefs.setNavigationVoiceEnabled(it) }
+                            )
+
                             // Navigation & Curve Alerts Mode (TTS vs Chimes)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -2306,44 +2453,6 @@ fun SettingsScreen(
                                                 fontSize = 11.sp,
                                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                             )
-                                        }
-                                    }
-                                }
-                            }
-
-                            SettingToggleRow(
-                                label = "Curve Ahead Alerts",
-                                subtitle = "Speed-aware sharp bend & hairpin cues (earphones/helmet chime or pocket vibration)",
-                                checked = userPrefs.curveAheadAlert,
-                                onCheckedChange = { appPrefs.setCurveAheadAlert(it) }
-                            )
-
-                            if (userPrefs.curveAheadAlert) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 6.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Curve Sensitivity", color = TextMuted, fontSize = 12.sp)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        listOf(1 to "Relaxed", 2 to "Standard", 3 to "Sporty").forEach { (level, name) ->
-                                            val isSelected = userPrefs.curveSensitivity == level
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(if (isSelected) (if (theme.isLight) Color(0xFF00C853) else AccentGreen) else ChipBg)
-                                                    .clickable { appPrefs.setCurveSensitivity(level) }
-                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                                            ) {
-                                                Text(
-                                                    text = name,
-                                                    color = if (isSelected) (if (theme.isLight) Color.White else Color.Black) else TextMuted,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                                )
-                                            }
                                         }
                                     }
                                 }
@@ -3162,6 +3271,37 @@ fun SettingsScreen(
         }
     }
 
+    if (showForgetBikeDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showForgetBikeDialog = false },
+            containerColor = BgCard,
+            titleContentColor = TextMain,
+            textContentColor = TextMuted,
+            title = { Text("Forget Paired Motorcycle?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("This will disconnect your bike, remove the saved Bluetooth address, and allow scanning for a different motorcycle from the dashboard.")
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        com.kalaiselvan.ride.bluetooth.BikeGattManager.instance?.disconnect()
+                        com.kalaiselvan.ride.bluetooth.BikePresenceService.disassociate(context)
+                        appPrefs.clearLastBike()
+                        showForgetBikeDialog = false
+                        Toast.makeText(context, "Paired bike forgotten. Tap Connect on Dashboard to pair.", Toast.LENGTH_LONG).show()
+                    }
+                ) {
+                    Text("Forget Bike", color = RpmRed, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showForgetBikeDialog = false }) {
+                    Text("Cancel", color = TextMuted)
+                }
+            }
+        )
+    }
+
     if (showLegalDisclaimer) {
         LegalDisclaimerDialog(
             isMandatory = false,
@@ -3182,6 +3322,7 @@ fun SettingsScreen(
                 appPrefs.setAutoBackupEnabled(false)
                 pendingScheduleAfterConfig = null
             }
+            pendingManualBackupAfterPassword = false
             showSetPasswordDialog = false
         }) {
             Box(
@@ -3315,6 +3456,7 @@ fun SettingsScreen(
                                         appPrefs.setAutoBackupEnabled(false)
                                         pendingScheduleAfterConfig = null
                                     }
+                                    pendingManualBackupAfterPassword = false
                                     showSetPasswordDialog = false
                                 }
                                 .padding(vertical = 10.dp),
@@ -3335,8 +3477,8 @@ fun SettingsScreen(
                                 .background(if (theme.isLight) Color(0xFF00C853) else AccentGreen)
                                 .clickable {
                                     when {
-                                        passwordInput.length < 8 -> {
-                                            passwordError = "Password must be at least 8 characters"
+                                        passwordInput.trim().length < 8 -> {
+                                            passwordError = "Password must be at least 8 non-space characters"
                                         }
                                         passwordInput != confirmPasswordInput -> {
                                             passwordError = "Passwords do not match"
@@ -3344,13 +3486,20 @@ fun SettingsScreen(
                                         else -> {
                                             appPrefs.setAutoBackupPassword(passwordInput)
                                             appPrefs.setAutoBackupEncrypt(true)
-                                            val sched = pendingScheduleAfterConfig ?: if (userPrefs.autoBackupSchedule != BackupSchedule.NEVER) userPrefs.autoBackupSchedule else BackupSchedule.DAILY
-                                            appPrefs.setAutoBackupSchedule(sched)
-                                            appPrefs.setAutoBackupEnabled(true)
-                                            BackupScheduler.scheduleNextBackup(context)
-                                            pendingScheduleAfterConfig = null
+                                            pendingScheduleAfterConfig?.let { sched ->
+                                                appPrefs.setAutoBackupSchedule(sched)
+                                                appPrefs.setAutoBackupEnabled(true)
+                                                BackupScheduler.scheduleNextBackup(context)
+                                                pendingScheduleAfterConfig = null
+                                            }
+                                            val launchManual = pendingManualBackupAfterPassword
+                                            pendingManualBackupAfterPassword = false
                                             showSetPasswordDialog = false
                                             Toast.makeText(context, "Backup password saved", Toast.LENGTH_SHORT).show()
+                                            if (launchManual) {
+                                                val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                                                createBackupLauncher.launch("MyRide_Backup_$timeStamp.myride")
+                                            }
                                         }
                                     }
                                 }
@@ -3580,6 +3729,13 @@ fun SettingsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
+                                Text("Ride Sessions:", color = TextMuted, fontSize = 11.sp)
+                                Text("${manifest.rideSessionCount} rides", color = if (theme.isLight) Color(0xFF008F48) else RpmGreen, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
                                 Text("Receipt Attachments:", color = TextMuted, fontSize = 11.sp)
                                 Text("${manifest.receiptFileCount} files", color = TextMain, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                             }
@@ -3594,7 +3750,7 @@ fun SettingsScreen(
                     }
 
                     Text(
-                        text = "Restoring will replace existing maintenance logs and preferences with the contents of this backup.",
+                        text = "Restoring will replace existing maintenance logs, ride history, achievements, and preferences with the contents of this backup.",
                         color = RpmOrange,
                         fontSize = 11.sp,
                         lineHeight = 15.sp

@@ -80,7 +80,6 @@ class BikeGattManager(
         } catch (_: SecurityException) {
             null
         }
-    private var retryCount = 0
     private val bluetoothManager = context.getSystemService(BluetoothManager::class.java)
     private val adapter get() = bluetoothManager?.adapter
 
@@ -91,6 +90,11 @@ class BikeGattManager(
 
     @Volatile
     var isDirectConnectInProgress: Boolean = false
+        private set
+
+    /** True while the slow retry loop is running after every fast reconnect failed. */
+    @Volatile
+    var isSlowRecoveryArmed: Boolean = false
         private set
 
     @Volatile
@@ -105,22 +109,43 @@ class BikeGattManager(
         isConnected || isGattConnectedOrHandshaking || isDirectConnectInProgress
 
     var onReconnectStandbyEntered: (() -> Unit)? = null
+    var onSlowRecoveryFinished: (() -> Unit)? = null
 
     private val seqCounter = java.util.concurrent.atomic.AtomicInteger(0)
     private var heartbeatJob: Job? = null
     private var watchdogJob: Job? = null
     private var reconnectJob: Job? = null
+    private var preHandshakeTimeoutJob: Job? = null
+    private var slowRetryJob: Job? = null
+    private var callWatchJob: Job? = null
+    private var slowRetryAttempts = 0
+    private val callStateLock = Any()
+    @Volatile private var wasCallOngoing = false
+    private var lastCallRecoveryAtMs = 0L
 
     data class NavState(val mode: Int, val icon: Int, val distance: Int, val unit: Int)
     @Volatile private var activeNavState: NavState? = null
 
+    // Monotonic clock only: a wall-clock jump must never look like link silence.
     @Volatile
-    private var lastDataTimestamp: Long = System.currentTimeMillis()
+    private var lastDataTimestamp: Long = android.os.SystemClock.elapsedRealtime()
+    @Volatile
+    private var lastLinkAliveAt: Long = android.os.SystemClock.elapsedRealtime()
+    @Volatile
+    private var lastEchoTimestamp: Long = 0L
+    @Volatile
+    private var currentOpStartedAt: Long = 0L
     @Volatile
     private var rssiProbePendingSince: Long = 0L
+    @Volatile
+    private var probesWithoutData: Int = 0
+    @Volatile
+    private var mtuUpgradeRetried: Boolean = false
+    @Volatile
+    private var lastNoLinkLogAt: Long = 0L
 
     // ── Serialized Two-Lane Queue State ──
-    private data class QueuedFrame(val data: ByteArray, val label: String)
+    private data class QueuedFrame(val data: ByteArray, val label: String, val retried: Boolean = false)
 
     private sealed class GattOp {
         data class WriteFrame(val frame: QueuedFrame, val urgent: Boolean) : GattOp()
@@ -150,10 +175,8 @@ class BikeGattManager(
     @Volatile private var consecutiveFailedConnects: Int = 0
     @Volatile private var negotiatedMtu: Int = 23
 
-    @Volatile private var clockSynced: Boolean = false
     @Volatile private var lastShiftLampStatus: Int = 0
     @Volatile private var lastShiftLampLevel: Int = 0
-    @Volatile private var cachedInfoConfig: ByteArray? = null
 
     init {
         instance = this
@@ -173,7 +196,6 @@ class BikeGattManager(
         private const val WRITE_BUSY = 201 // BluetoothStatusCodes.ERROR_GATT_WRITE_REQUEST_BUSY
         private const val OP_TIMEOUT_MS = 3000L
         private const val DIRECT_CONNECT_TIMEOUT_MS = 10000L
-        private const val MAX_AUTO_RECONNECT_ATTEMPTS = BleConnectionPolicy.MAX_ACTIVE_RECONNECT_ATTEMPTS
 
         var instance: BikeGattManager? = null
             private set
@@ -190,13 +212,18 @@ class BikeGattManager(
     private fun applyConnectionPriorityIfNeeded(gatt: BluetoothGatt?) {
         if (gatt == null || gatt !== bluetoothGatt) return
         val desired = desiredConnectionPriority()
-        if (lastConnectionPriorityApplied != desired) {
+        if (lastConnectionPriorityApplied == desired) return
+        // A GATT request may not run while a write is in flight, so send it through the queue.
+        lastConnectionPriorityApplied = desired
+        val label = if (desired == BluetoothGatt.CONNECTION_PRIORITY_BALANCED) "BALANCED (call active)" else "HIGH"
+        enqueueAction("ConnPriority $label") {
+            if (gatt !== bluetoothGatt) return@enqueueAction
             try {
                 gatt.requestConnectionPriority(desired)
-                lastConnectionPriorityApplied = desired
-                val label = if (desired == BluetoothGatt.CONNECTION_PRIORITY_BALANCED) "BALANCED (call active)" else "HIGH"
                 LogStore.logEvent("Requested BLE CONNECTION_PRIORITY_$label")
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                LogStore.logEvent("requestConnectionPriority failed: ${e.message}")
+            }
         }
     }
 
@@ -252,6 +279,12 @@ class BikeGattManager(
         val mac = lastMac ?: AppPreferences.getInstance(context).userPreferences.value.lastBikeMac
         val hasValidMac = mac.isNotBlank() && BluetoothAdapter.checkBluetoothAddress(mac)
         val callOngoing = isPhoneCallOngoing()
+        LogStore.logDebug(
+            "BleGatt",
+            "Link drop detail: status=$status wasError=$wasError upForMs=$duration " +
+                "rapidBounces=$consecutiveRapidDisconnects failedConnects=$consecutiveFailedConnects " +
+                "call=$callOngoing manualDisconnect=$manualDisconnect hasValidMac=$hasValidMac"
+        )
 
         if (!manualDisconnect && hasValidMac) {
             consecutiveFailedConnects++
@@ -285,6 +318,9 @@ class BikeGattManager(
         }
 
         isActivelyReconnecting = false
+        // Never give up completely: the bike may still think the app is connected, so an
+        // advertisement may never arrive. A slow retry is the last way back without a restart.
+        armSlowRecovery(if (wasError) "fast retries failed" else "link dropped")
         onConnectionChanged(if (wasError) ConnectionStatus.FAILED else ConnectionStatus.DISCONNECTED)
         BackgroundBleScanner.arm(context)
         onReconnectStandbyEntered?.invoke()
@@ -308,7 +344,13 @@ class BikeGattManager(
                     servicesDiscoveryStarted = false
                     handshakeStarted = false
                     lastConnectionPriorityApplied = -1
-                    lastConnectTime = android.os.SystemClock.elapsedRealtime()
+                    val nowMs = android.os.SystemClock.elapsedRealtime()
+                    lastConnectTime = nowMs
+                    lastDataTimestamp = nowMs
+                    lastLinkAliveAt = nowMs
+                    lastEchoTimestamp = nowMs
+                    probesWithoutData = 0
+                    mtuUpgradeRetried = false
                     consecutiveRapidDisconnects = 0
                     consecutiveFailedConnects = 0
                     directConnectTimeoutJob?.cancel()
@@ -316,10 +358,21 @@ class BikeGattManager(
                     reconnectJob?.cancel()
                     reconnectJob = null
 
+                    // A link that connects but never reaches the handshake must not hang forever.
+                    preHandshakeTimeoutJob?.cancel()
+                    preHandshakeTimeoutJob = scope.launch {
+                        delay(BleConnectionPolicy.PRE_HANDSHAKE_TIMEOUT_MS)
+                        withContext(Dispatchers.Main) {
+                            if (gatt === bluetoothGatt && !handshakeStarted) {
+                                LogStore.logEvent("Handshake did not start in ${BleConnectionPolicy.PRE_HANDSHAKE_TIMEOUT_MS / 1000}s. Rebuilding link...")
+                                handleGattLinkDrop(gatt, BluetoothGatt.GATT_FAILURE, wasError = true)
+                            }
+                        }
+                    }
+
                     applyConnectionPriorityIfNeeded(gatt)
                     LogStore.logEvent("GATT Connected! Negotiating MTU 247...")
                     onConnectionChanged(ConnectionStatus.CONNECTING)
-                    retryCount = 0
 
                     // MTU fallback guard: If motorcycle TFT doesn't respond to MTU negotiation within 1.2s,
                     // proceed to discover services directly so connection never stalls.
@@ -407,6 +460,13 @@ class BikeGattManager(
             // Enqueue Handshake execution once all descriptors have been successfully written!
             enqueueAction("StartHandshake") {
                 if (gatt !== bluetoothGatt) return@enqueueAction
+                preHandshakeTimeoutJob?.cancel()
+                preHandshakeTimeoutJob = null
+                if (negotiatedMtu < 40 && !mtuUpgradeRetried) {
+                    mtuUpgradeRetried = true
+                    try { gatt.requestMtu(247) } catch (_: Exception) {}
+                    LogStore.logEvent("Link MTU is $negotiatedMtu; one more MTU 247 request before the handshake")
+                }
                 LogStore.logEvent("Subscribed to all telemetry streams. Executing bike handshake...")
                 applyConnectionPriorityIfNeeded(gatt)
                 onConnectionChanged(ConnectionStatus.CONNECTED)
@@ -441,8 +501,7 @@ class BikeGattManager(
         @Deprecated("Deprecated in Java")
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
             if (gatt !== bluetoothGatt) return
-            lastDataTimestamp = System.currentTimeMillis()
-            rssiProbePendingSince = 0L
+            markLinkAlive()
             val data = characteristic.value
             if (data != null && data.isNotEmpty()) {
                 parseFrame(data)
@@ -455,18 +514,28 @@ class BikeGattManager(
             value: ByteArray
         ) {
             if (gatt !== bluetoothGatt) return
-            lastDataTimestamp = System.currentTimeMillis()
-            rssiProbePendingSince = 0L
+            markLinkAlive()
             if (value.isNotEmpty()) {
                 parseFrame(value)
             }
         }
 
+        /** One frame from the bike proves telemetry and the link are both alive. */
+        private fun markLinkAlive() {
+            val now = android.os.SystemClock.elapsedRealtime()
+            lastDataTimestamp = now
+            lastLinkAliveAt = now
+            rssiProbePendingSince = 0L
+            probesWithoutData = 0
+        }
+
         override fun onReadRemoteRssi(gatt: BluetoothGatt, rssi: Int, status: Int) {
             if (gatt !== bluetoothGatt) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
-                lastDataTimestamp = System.currentTimeMillis()
+                // A radio answer proves the GATT link only. It is NOT telemetry.
+                // Do not refresh lastDataTimestamp, or a silent bike looks healthy forever.
                 rssiProbePendingSince = 0L
+                probesWithoutData++
             }
         }
     }
@@ -474,6 +543,15 @@ class BikeGattManager(
     // ── Queue Management ──
 
     private fun enqueueWrite(data: ByteArray, label: String, urgent: Boolean) {
+        // Frames from a dead link must not be kept: they would be sent at the start of the next link.
+        if (bluetoothGatt == null) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastNoLinkLogAt > 10_000L) {
+                lastNoLinkLogAt = now
+                LogStore.logEvent("Write dropped, no link: $label")
+            }
+            return
+        }
         synchronized(queueLock) {
             if (urgent) {
                 val type = data[0].toInt() and 0xFF
@@ -504,6 +582,7 @@ class BikeGattManager(
     }
 
     private fun enqueueDesc(desc: BluetoothGattDescriptor, value: ByteArray, label: String) {
+        if (bluetoothGatt == null) return
         synchronized(queueLock) {
             normalQueue.add(GattOp.WriteDesc(desc, value, label))
             if (!busy) next()
@@ -511,6 +590,7 @@ class BikeGattManager(
     }
 
     private fun enqueueAction(name: String, block: () -> Unit) {
+        if (bluetoothGatt == null) return
         synchronized(queueLock) {
             normalQueue.add(GattOp.Action(name, block))
             if (!busy) next()
@@ -530,6 +610,7 @@ class BikeGattManager(
             val urgentFrame = urgentQueue.removeFirstOrNull()
             if (urgentFrame != null) {
                 busy = true
+                currentOpStartedAt = android.os.SystemClock.elapsedRealtime()
                 executeWrite(urgentFrame, urgent = true)
                 return
             }
@@ -537,12 +618,18 @@ class BikeGattManager(
             val normalOp = normalQueue.removeFirstOrNull()
             if (normalOp != null) {
                 busy = true
+                currentOpStartedAt = android.os.SystemClock.elapsedRealtime()
                 when (normalOp) {
                     is GattOp.WriteFrame -> executeWrite(normalOp.frame, urgent = false)
                     is GattOp.WriteDesc -> executeWriteDesc(normalOp)
                     is GattOp.Action -> {
                         val token = ++currentOpToken
-                        normalOp.block()
+                        // A failing action must never leave the queue busy forever.
+                        try {
+                            normalOp.block()
+                        } catch (e: Exception) {
+                            LogStore.logEvent("Queue action '${normalOp.name}' failed: ${e.message}")
+                        }
                         opDone(token)
                     }
                 }
@@ -565,18 +652,54 @@ class BikeGattManager(
         }
         val maxPayload = (negotiatedMtu - 3).coerceAtLeast(20)
         if (frame.data.size > maxPayload) {
-            LogStore.logEvent("Warning: frame (${frame.data.size}B) exceeds negotiated MTU payload ($maxPayload B): ${frame.label}")
+            if (!mtuUpgradeRetried) {
+                mtuUpgradeRetried = true
+                try { gatt.requestMtu(247) } catch (_: Exception) {}
+                LogStore.logEvent(
+                    "MTU is $negotiatedMtu: ${frame.label} (${frame.data.size}B) exceeds $maxPayload B; requested MTU 247 while attempting queued write"
+                )
+            } else {
+                LogStore.logDebug(
+                    "BleGatt",
+                    "MTU is $negotiatedMtu: sending ${frame.label} (${frame.data.size}B) via WRITE_TYPE_DEFAULT"
+                )
+            }
         }
 
         waiting = WAIT_WRITE
+        val timeoutMs = BleConnectionPolicy.computeWriteTimeoutMs(isPhoneCallOngoing())
         opTimeoutJob?.cancel()
         opTimeoutJob = scope.launch {
-            delay(OP_TIMEOUT_MS)
+            delay(timeoutMs)
             val shouldAdvance = synchronized(queueLock) {
                 currentOpToken == token && waiting == WAIT_WRITE
             }
             if (shouldAdvance) {
-                LogStore.logEvent("GATT write timed out (${frame.label}), continuing...")
+                LogStore.logWarn("BleGatt", "GATT write timed out (${frame.label}) after ${timeoutMs}ms")
+                // Enqueue at most one retry at the front ONLY if no newer frame of the same opcode/category was queued.
+                if (BleConnectionPolicy.shouldResendTimedOutFrame(urgent, frame.retried) &&
+                    !frame.label.contains("NavKeepAlive") &&
+                    bluetoothGatt != null
+                ) {
+                    val resend = QueuedFrame(frame.data, "${frame.label} [resend]", retried = true)
+                    synchronized(queueLock) {
+                        if (urgent) {
+                            val type = frame.data[0].toInt() and 0xFF
+                            val cat = if (type == 0x12 && frame.data.size > 9) frame.data[9].toInt() and 0xFF else -1
+                            val superseded = urgentQueue.any { queued ->
+                                val qType = queued.data[0].toInt() and 0xFF
+                                qType == type && (type != 0x12 || (queued.data.size > 9 && (queued.data[9].toInt() and 0xFF) == cat))
+                            }
+                            if (!superseded) {
+                                urgentQueue.addFirst(resend)
+                                LogStore.logEvent("Requeued timed-out frame once: ${frame.label}")
+                            }
+                        } else {
+                            normalQueue.add(GattOp.WriteFrame(resend, false))
+                            LogStore.logEvent("Requeued timed-out frame once: ${frame.label}")
+                        }
+                    }
+                }
                 opDone(token)
             }
         }
@@ -610,14 +733,13 @@ class BikeGattManager(
                 return
             }
 
-            if (urgent) {
-                urgentQueue.addFirst(frame)
-            } else {
-                normalQueue.addFirst(GattOp.WriteFrame(frame, false))
-            }
-
             // Retry backing off without ever killing the connection
             if (++busyRetries < 20) {
+                if (urgent) {
+                    urgentQueue.addFirst(frame)
+                } else {
+                    normalQueue.addFirst(GattOp.WriteFrame(frame, false))
+                }
                 scope.launch {
                     val delayMs = if (callOngoing) 220L else 100L
                     delay(delayMs)
@@ -638,9 +760,10 @@ class BikeGattManager(
 
         busyRetries = 0
         if (rc != BluetoothGatt.GATT_SUCCESS) {
-            LogStore.logEvent("TX ${frame.label} failed with rc=$rc")
+            LogStore.logWarn("BleGatt", "TX ${frame.label} failed with rc=$rc")
             opDone(token)
         } else {
+            // Local TX acceptance only proves the OS stack accepted the write, not that the bike is alive.
             if ((frame.data[0].toInt() and 0xFF) == 0x13) {
                 lastPhoneStatusSentMs = android.os.SystemClock.elapsedRealtime()
             }
@@ -695,6 +818,7 @@ class BikeGattManager(
             opTimeoutJob?.cancel()
             opTimeoutJob = null
             waiting = WAIT_NONE
+            currentOpStartedAt = 0L
         }
         scope.launch {
             delay(50) // 50 ms pacing delay between BLE GATT packets for meter MCU processing
@@ -719,6 +843,8 @@ class BikeGattManager(
         heartbeatJob = null
         watchdogJob?.cancel()
         watchdogJob = null
+        preHandshakeTimeoutJob?.cancel()
+        preHandshakeTimeoutJob = null
         synchronized(queueLock) {
             currentOpToken++
             opTimeoutJob?.cancel()
@@ -735,10 +861,13 @@ class BikeGattManager(
         handshakeStarted = false
         lastConnectionPriorityApplied = -1
         rssiProbePendingSince = 0L
-        isTftCallIndicatorShown = false
+        currentOpStartedAt = 0L
+        probesWithoutData = 0
+        mtuUpgradeRetried = false
+        // isTftCallIndicatorShown is NOT reset here: it describes what the TFT shows, which survives a link drop.
+        // The handshake sends a call clear when no call is active, so the TFT can never stay on the call screen.
         writeChar = null
-        clockSynced = false
-        cachedInfoConfig = null
+        frameParser.reset()
         negotiatedMtu = 23
     }
 
@@ -750,6 +879,12 @@ class BikeGattManager(
             frame[2] = (seqCounter.getAndIncrement() and 0xFF).toByte()
             enqueueWrite(frame, label, urgent = false)
         }
+
+        LogStore.logDebug(
+            "BleGatt",
+            "Handshake start: mtu=$negotiatedMtu call=${isPhoneCallOngoing()} " +
+                "pendingExtNav=${com.kalaiselvan.ride.notifications.BikeNotificationListenerService.hasActiveExternalNav()}"
+        )
 
         sendSimpleFrame(0x03.toByte(), 0x0C.toByte(), "0x03 DTCs")
         sendSimpleFrame(0x40.toByte(), 0x0C.toByte(), "0x40 InfoConfig")
@@ -786,10 +921,23 @@ class BikeGattManager(
         // Immediately send phone status so cluster battery icon illuminates promptly on connect
         sendPhoneStatus()
 
-        // Sync any already-ongoing phone call or active notifications onto TFT right away
+        // Sync any already-ongoing phone call or active notifications onto TFT right away.
+        // A new link (for example after the bike is turned off and on) must not trust the old
+        // call flags: read the real call sources again first, or the TFT stays on the call icon.
         startTelephonyMonitoring()
+        com.kalaiselvan.ride.notifications.BikeNotificationListenerService.resyncCallKeysFromSystem()
+        if (CallStateResolver.shouldClearStaleCallState(callInputs())) {
+            LogStore.logEvent("Handshake: clearing stale call state before nav restore ${callStateBreakdown()}")
+            updateCallState { it.copy(appFlag = false, notifFlag = false, tftShown = false) }
+        }
         reconcileCallState()
         com.kalaiselvan.ride.notifications.BikeNotificationListenerService.syncActiveNotificationsToBike()
+
+        // Always clear the call screen when no call is active, so a call that ended while the link was
+        // down can never leave the TFT stuck on the call screen.
+        if (!isPhoneCallOngoing()) {
+            forceClearCallIndicator()
+        }
 
         // Immediate check: if there is an active navigation turn already waiting (and not in a call), send it right away;
         // otherwise clear any residual arrow on the TFT cluster.
@@ -872,46 +1020,205 @@ class BikeGattManager(
                 delay(5000)
                 val gatt = bluetoothGatt ?: continue
                 val callOngoing = isPhoneCallOngoing()
-                val now = System.currentTimeMillis()
-                val elapsed = now - lastDataTimestamp
-
-                // If an RSSI probe was sent and received neither telemetry nor RSSI callback within 10s,
-                // the BLE link is zombie/stalled: tear down and trigger a clean reconnect.
+                val now = android.os.SystemClock.elapsedRealtime()
+                val telemetryIdle = now - lastDataTimestamp
+                val echoIdle = if (lastEchoTimestamp > 0L) now - lastEchoTimestamp else Long.MAX_VALUE
                 val pendingSince = rssiProbePendingSince
-                if (pendingSince > 0L && (now - pendingSince) > 10000L) {
-                    LogStore.logEvent("Watchdog: Link unresponsive for >10s after RSSI probe (call=$callOngoing). Recovering connection...")
-                    rssiProbePendingSince = 0L
-                    scope.launch(Dispatchers.Main) {
-                        if (gatt === bluetoothGatt) {
-                            handleGattLinkDrop(gatt, BluetoothGatt.GATT_FAILURE, wasError = true)
-                        }
-                    }
-                    continue
-                }
+                val probePending = if (pendingSince > 0L) now - pendingSince else 0L
 
-                // During calls, motorcycle stops sending RPM/speed telemetry because TFT shows the phone call screen.
-                // Probe RSSI after 20s of silence during a call (or 45s normal) to verify link vitality.
-                val timeoutThreshold = if (callOngoing) 20000L else 45000L
-                if (elapsed > timeoutThreshold && pendingSince == 0L) {
-                    try {
-                        LogStore.logEvent("Watchdog: Telemetry idle for ${elapsed / 1000}s (call=$callOngoing). Probing link vitality via RSSI...")
+                // One DEBUG snapshot per minute proves the watchdog runs and shows the idle timers.
+                LogStore.logDebugThrottled(
+                    "watchdog_tick",
+                    "BleGatt",
+                    "Watchdog tick: telemetryIdle=${telemetryIdle / 1000}s " +
+                        "echoIdle=${if (echoIdle == Long.MAX_VALUE) "none" else "${echoIdle / 1000}s"} " +
+                        "probePending=${probePending / 1000}s probesWithoutData=$probesWithoutData " +
+                        "call=$callOngoing qBusy=$busy ${callStateBreakdown()}",
+                    minIntervalMs = 60_000L
+                )
+
+                // Guard: one stuck queued operation must never block all traffic forever.
+                forceQueueIfStalled(now)
+
+                when (BleConnectionPolicy.computeLinkVitalityAction(
+                    callOngoing = callOngoing,
+                    telemetryIdleMs = telemetryIdle,
+                    echoIdleMs = echoIdle,
+                    probePendingMs = probePending,
+                    probesWithoutData = probesWithoutData
+                )) {
+                    LinkVitalityAction.NONE -> {}
+                    LinkVitalityAction.REFRESH_PHONE_STATUS -> {
+                        // A call stops telemetry, so the 0x13 echo is the health signal. Ask for one.
+                        LogStore.logEvent("Watchdog: call active and no 0x13 echo for ${echoIdle / 1000}s. Asking the bike for an echo...")
+                        sendPhoneStatus(healthProbe = true)
+                    }
+                    LinkVitalityAction.PROBE_RSSI -> {
                         rssiProbePendingSince = now
-                        val ok = gatt.readRemoteRssi()
-                        if (!ok) {
-                            LogStore.logEvent("Watchdog: readRemoteRssi() returned false; recovering zombie link...")
-                            rssiProbePendingSince = 0L
-                            scope.launch(Dispatchers.Main) {
-                                if (gatt === bluetoothGatt) {
-                                    handleGattLinkDrop(gatt, BluetoothGatt.GATT_FAILURE, wasError = true)
-                                }
-                            }
+                        LogStore.logEvent("Watchdog: telemetry idle for ${telemetryIdle / 1000}s. Queueing RSSI probe...")
+                        probeRssiThroughQueue(gatt)
+                    }
+                    LinkVitalityAction.REBUILD -> {
+                        rssiProbePendingSince = 0L
+                        val reason = when {
+                            callOngoing -> "no telemetry or 0x13 echo for ${echoIdle / 1000}s in a call"
+                            probesWithoutData >= BleConnectionPolicy.MAX_PROBES_WITHOUT_DATA -> "radio answers but telemetry is stuck"
+                            else -> "no answer to the RSSI probe for ${probePending / 1000}s"
                         }
-                    } catch (e: Exception) {
-                        LogStore.logEvent("Watchdog RSSI probe error: ${e.message}")
+                        rebuildLink(gatt, reason)
                     }
                 }
             }
         }
+    }
+
+    /**
+     * Reads RSSI through the serialized queue. Android rejects a new GATT request while one is running,
+     * so a false result proves nothing about the link. Never close the link for it.
+     */
+    private fun probeRssiThroughQueue(gatt: BluetoothGatt) {
+        enqueueAction("RssiProbe") {
+            if (gatt !== bluetoothGatt) return@enqueueAction
+            val ok = try {
+                gatt.readRemoteRssi()
+            } catch (e: Exception) {
+                LogStore.logEvent("Watchdog RSSI probe error: ${e.message}")
+                false
+            }
+            if (!ok) {
+                LogStore.logEvent("Watchdog: readRemoteRssi() returned false. Keeping link open, retrying later.")
+                rssiProbePendingSince = 0L
+                probesWithoutData++
+            }
+        }
+    }
+
+    /** Frees the queue slot when one operation blocks every other frame. */
+    private fun forceQueueIfStalled(now: Long) {
+        val startedAt = currentOpStartedAt
+        val stalled = BleConnectionPolicy.shouldForceQueueUnstall(
+            busy = busy,
+            opElapsedMs = if (startedAt > 0L) now - startedAt else 0L
+        )
+        if (!stalled) return
+
+        LogStore.logEvent("Watchdog: write queue stalled for ${(now - startedAt) / 1000}s. Resetting queue slot.")
+        synchronized(queueLock) {
+            currentOpToken++
+            opTimeoutJob?.cancel()
+            opTimeoutJob = null
+            waiting = WAIT_NONE
+            busy = false
+            busyRetries = 0
+            currentOpStartedAt = 0L
+        }
+        scope.launch {
+            delay(50)
+            synchronized(queueLock) {
+                if (bluetoothGatt != null) next() else busy = false
+            }
+        }
+    }
+
+    /** Closes a stuck link and starts a fresh one. */
+    private fun rebuildLink(gatt: BluetoothGatt, reason: String) {
+        if (gatt !== bluetoothGatt) return
+        LogStore.logEvent("Watchdog: rebuilding link ($reason)")
+        probesWithoutData = 0
+        scope.launch(Dispatchers.Main) {
+            if (gatt === bluetoothGatt) {
+                handleGattLinkDrop(gatt, BluetoothGatt.GATT_FAILURE, wasError = true)
+            }
+        }
+    }
+
+    /**
+     * When every fast retry failed, keep trying slowly. The bike may still think the app is
+     * connected and never advertise, so an advertisement cannot be the only way back.
+     */
+    private fun armSlowRecovery(reason: String) {
+        if (manualDisconnect || slowRetryJob?.isActive == true) return
+        val mac = lastMac ?: AppPreferences.getInstance(context).userPreferences.value.lastBikeMac
+        if (mac.isBlank() || !BluetoothAdapter.checkBluetoothAddress(mac)) return
+
+        slowRetryAttempts = 0
+        isSlowRecoveryArmed = true
+        LogStore.logEvent("Slow recovery armed ($reason). Retrying every ${BleConnectionPolicy.SLOW_RETRY_INTERVAL_MS / 1000}s.")
+        slowRetryJob = scope.launch {
+            while (isActive && BleConnectionPolicy.shouldKeepSlowRecovery(manualDisconnect, slowRetryAttempts)) {
+                delay(BleConnectionPolicy.SLOW_RETRY_INTERVAL_MS)
+                if (isConnected || isGattConnectedOrHandshaking) break
+                slowRetryAttempts++
+                LogStore.logEvent("Slow recovery attempt $slowRetryAttempts to $mac")
+                withContext(Dispatchers.Main) {
+                    if (!manualDisconnect && !isConnected && !isGattConnectedOrHandshaking) {
+                        val stalePending = bluetoothGatt
+                        if (stalePending != null) {
+                            bluetoothGatt = null
+                            cleanUpConnection()
+                            closeGattSafely(stalePending, callDisconnect = true)
+                        }
+                        connect(mac, isAutoConnect = true, isDirect = false)
+                    }
+                }
+                delay(5000)
+                if (isConnected || isGattConnectedOrHandshaking) break
+            }
+            val connectedNow = isConnected || isGattConnectedOrHandshaking
+            if (!connectedNow) {
+                withContext(Dispatchers.Main) {
+                    val dangling = bluetoothGatt
+                    if (dangling != null && !isConnected && !isGattConnectedOrHandshaking) {
+                        bluetoothGatt = null
+                        cleanUpConnection()
+                        closeGattSafely(dangling, callDisconnect = true)
+                        onConnectionChanged(ConnectionStatus.DISCONNECTED)
+                    }
+                }
+            }
+            isSlowRecoveryArmed = false
+            LogStore.logEvent("Slow recovery stopped after $slowRetryAttempts attempts (connected=$connectedNow).")
+            onSlowRecoveryFinished?.invoke()
+        }
+    }
+
+    /** Watches the call state even while the link is down, so a call end still recovers the bike. */
+    private fun startCallWatch() {
+        if (callWatchJob?.isActive == true) return
+        callWatchJob = scope.launch {
+            while (isActive) {
+                delay(2000)
+                if (manualDisconnect) continue
+                if (markCallEndedIfNeeded()) onCallEnded()
+            }
+        }
+    }
+
+    /** Returns true exactly once per call end, from whichever source sees it first. */
+    private fun markCallEndedIfNeeded(): Boolean {
+        synchronized(callStateLock) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (isPhoneCallOngoing()) {
+                wasCallOngoing = true
+                return false
+            }
+            if (!wasCallOngoing) return false
+            if (now - lastCallRecoveryAtMs < 3000L) return false
+            wasCallOngoing = false
+            lastCallRecoveryAtMs = now
+            return true
+        }
+    }
+
+    private fun cancelConnectionJobs() {
+        preHandshakeTimeoutJob?.cancel()
+        preHandshakeTimeoutJob = null
+        slowRetryJob?.cancel()
+        slowRetryJob = null
+        isSlowRecoveryArmed = false
+        callWatchJob?.cancel()
+        callWatchJob = null
+        slowRetryAttempts = 0
     }
 
     private fun reconnect() {
@@ -932,595 +1239,63 @@ class BikeGattManager(
         }
     }
 
-    private fun getInfoConfigMode(index: Int, mask: Int): Int =
-        BikeFrameDecoder.getInfoConfigMode(cachedInfoConfig, index, mask)
+    /** Pure decoder that turns one inbound notification into telemetry packets and side-effect requests. */
+    private val frameParser = BikeFrameParser()
 
-    private fun readImuAxis(v: ByteArray, a: Int, b: Int, hi: Int, lo: Int): Float? =
-        BikeFrameDecoder.readImuAxis(v, a, b, hi, lo)
+    /** Counters for the periodic RX progress line in the exported log. */
+    private var rxFrameCount = 0
+    private var rxBytesTotal = 0
 
     private fun parseFrame(data: ByteArray) {
         val frameId = data[0].toInt() and 0xFF
         val hex = data.joinToString("") { "%02X".format(it) }
         LogStore.logFrame("RX", frameId, hex)
-        // ── Frame 0x20: ACK Response from Meter ──
-        if (frameId == 0x20 && data.size >= 4) {
-            val reqId = data[3].toInt() and 0xFF
-            val resultCode = if (data.size >= 5) data[4].toInt() and 0xFF else 0
-            val reqName = when (reqId) {
-                0x14 -> "0x14 Turn-by-Turn Nav"
-                0x13 -> "0x13 Meter Indication / Status"
-                0x12 -> "0x12 Notification (Call/SMS)"
-                0x42 -> "0x42 Live Stream Ack"
-                0x08 -> "0x08 Meter Init"
-                0x45 -> "0x45 Trip Summary"
-                else -> "0x%02X".format(reqId)
+
+        // One DEBUG line per 50 frames shows that traffic still flows, without flooding the buffer.
+        rxFrameCount++
+        rxBytesTotal += data.size
+        if (rxFrameCount % 50 == 0) {
+            LogStore.logDebug(
+                "BleGatt",
+                ("RX progress: $rxFrameCount frames / $rxBytesTotal bytes " +
+                    "(last 0x%02X, ${data.size}B, mtu=$negotiatedMtu, nav=${activeNavState != null}, " +
+                    "call=${isPhoneCallOngoing()})").format(frameId)
+            )
+        }
+
+        val result = frameParser.parse(data)
+        result.logs.forEach { LogStore.logEvent(it) }
+
+        result.shiftLamp?.let { lamp ->
+            lastShiftLampStatus = lamp.status
+            lastShiftLampLevel = lamp.level
+            if (lamp.rpm != null) {
+                AppPreferences.getInstance(context).setShiftLampRpm(lamp.rpm)
             }
-            val statusStr = if (resultCode == 0) "SUCCESS (Accepted by bike)" else "REJECTED (code 0x%02X)".format(resultCode)
-            LogStore.logEvent("RX ACK 0x20 for $reqName -> $statusStr")
-            return
         }
 
-        // ── Frame 0x40: InfoConfig (Vehicle Capabilities & Scaling Config) ──
-        if (frameId == 0x40 && data.size >= 15) {
-            cachedInfoConfig = data.copyOf()
-            LogStore.logEvent("RX 0x40 InfoConfig cached (${data.size} bytes)")
+        if (result.requestClockSync) {
+            val allowClockSync = AppPreferences.getInstance(context).userPreferences.value.dashClockSync
+            if (allowClockSync) {
+                syncDashClock(lastShiftLampStatus, lastShiftLampLevel)
+            } else {
+                LogStore.logEvent("Dash clock sync skipped (disabled in Settings)")
+            }
         }
 
-        // ── Frame 0x13: Phone Status / Meter Indication Echo ──
-        if (frameId == 0x13 && data.size >= 5) {
+        if (result.phoneStatusEcho) {
+            lastEchoTimestamp = android.os.SystemClock.elapsedRealtime()
             val nowElapsed = android.os.SystemClock.elapsedRealtime()
             if (BleConnectionPolicy.shouldReplyToPhoneStatusEcho(nowElapsed, lastPhoneStatusSentMs)) {
                 sendPhoneStatus() // Rate-limited reply to keep TFT alive without echo storm
             }
         }
 
-        // ── Frame 0x1B: General Settings / Meter Clock Response (Bidirectional Clock Sync & Shift Lamp) ──
-        if (frameId == 0x1B && data.size >= 15) {
-            val isGeneralSettings = (data[5].toInt() and 0xFF) == 0x05 &&
-                    ((data[6].toInt() and 0xFF) == 0x0A || (data[6].toInt() and 0xFF) == 0x4A)
-            if (isGeneralSettings) {
-                val shiftLampByte = data[8].toInt() and 0xFF
-                lastShiftLampStatus = (shiftLampByte shr 6) and 0x03
-                lastShiftLampLevel = shiftLampByte and 0x3F
-                if (lastShiftLampLevel in 1..61) {
-                    val shiftRpm = (lastShiftLampLevel - 1) * 250 + 3000
-                    LogStore.logEvent("🏍️ Dash Shift-Up Lamp read from bike: $shiftRpm RPM (Level: $lastShiftLampLevel, Mode: $lastShiftLampStatus)")
-                    com.kalaiselvan.ride.preferences.AppPreferences.getInstance(context).setShiftLampRpm(shiftRpm)
-                    onTelemetryReceived(RawTelemetryPacket(shiftLampRpm = shiftRpm))
-                }
-
-                if (!clockSynced) {
-                    clockSynced = true
-                    val allowClockSync = com.kalaiselvan.ride.preferences.AppPreferences.getInstance(context).userPreferences.value.dashClockSync
-                    if (allowClockSync) {
-                        syncDashClock(lastShiftLampStatus, lastShiftLampLevel)
-                    } else {
-                        LogStore.logEvent("Dash clock sync skipped (disabled in Settings)")
-                    }
-                }
-            }
+        if (result.crashImuTriggered) {
+            com.kalaiselvan.ride.crash.CrashAlertManager.triggerFromBikeImu()
         }
 
-        // ── Frame 0x4A: High Frequency Telemetry (Speed, RPM, Gear, Throttle, Lean, G-force) ──
-        if (frameId == 0x4A) {
-            var speedOffset = 9
-            var rpmOffset = 11
-            var gearOffset = 13
-            var throttleOffset = 14
-            var leanOffset = 19
-            var accelOffset = 17
-            var wheelieOffset = 21
-            var brakeOffset = 35
-
-            if (data.size >= 90 && data[1] == 0x5C.toByte()) {
-                speedOffset = 9
-                rpmOffset = 11
-                gearOffset = 13
-                throttleOffset = 14
-                accelOffset = 17
-                leanOffset = 19
-            } else if (data.size < 15) {
-                return
-            }
-
-            // Wheel Speed with InfoConfig (0x40) scaling
-            val speedMode = getInfoConfigMode(9, 0x0C)
-            val raw9 = (((data[speedOffset].toInt() and 0x01) shl 8) or (data[speedOffset + 1].toInt() and 0xFF)).toFloat()
-            val speedRaw16 = (((data[speedOffset].toInt() and 0xFF) shl 8) or (data[speedOffset + 1].toInt() and 0xFF)).toFloat()
-            val speedScaled = speedRaw16 * 0.01220703125f
-            val speed = when {
-                speedMode == 1 -> raw9
-                speedMode == 0 -> speedScaled
-                data.size >= 90 && data[1] == 0x5C.toByte() -> speedRaw16
-                speedScaled in 0.1f..320f -> speedScaled
-                raw9 in 0.1f..320f -> raw9
-                else -> 0f
-            }
-
-            // RPM with InfoConfig (0x40) scaling
-            val rpmMode = getInfoConfigMode(9, 0x03)
-            val raw15 = (((data[rpmOffset].toInt() and 0x7F) shl 8) or (data[rpmOffset + 1].toInt() and 0xFF)).toFloat()
-            val rpmScaledQuarter = ((((data[rpmOffset].toInt() and 0xFF) shl 8) or (data[rpmOffset + 1].toInt() and 0xFF)) / 4).toFloat()
-            val rpm = when {
-                rpmMode == 1 -> if (rpmScaledQuarter <= 16000f) rpmScaledQuarter else 0f
-                rpmMode == 0 -> if (raw15 <= 16000f) raw15 else 0f
-                raw15 > 20000 && rpmScaledQuarter <= 15000 -> rpmScaledQuarter
-                raw15 == 0f && rpmScaledQuarter > 0 -> rpmScaledQuarter
-                raw15 <= 16000 -> raw15
-                else -> 0f
-            }
-
-            // Gear (0=N, 1..6)
-            val gearNibble = data[gearOffset].toInt() and 0x0F
-            val gear = if (gearNibble == 0x0F) 0 else gearNibble
-
-            // Throttle (0..100%) with InfoConfig (0x40) scaling
-            val thrMode = getInfoConfigMode(10, 0x0C)
-            val throttleRaw = data[throttleOffset].toInt() and 0xFF
-            val throttle = when {
-                thrMode == 1 -> (throttleRaw * 0.3921568627f).coerceIn(0f, 100f)
-                thrMode == 0 && throttleRaw <= 128 -> (throttleRaw * 0.78125f).coerceIn(0f, 100f)
-                else -> (throttleRaw * 0.78740157f).coerceIn(0f, 100f)
-            }
-
-            // Lean Angle & Direction with InfoConfig (0x40) scaling
-            val leanMode = getInfoConfigMode(11, 0xC0)
-            var lean = 0.0f
-            if (data.size > leanOffset + 1) {
-                val b19 = data[leanOffset].toInt() and 0xFF
-                val b20 = data[leanOffset + 1].toInt() and 0xFF
-                if (b19 != 0xFF || b20 != 0xFF) {
-                    lean = when (leanMode) {
-                        1 -> (((b19 and 0x0F) shl 8) or b20) * 0.1f
-                        0 -> (((b19 and 0x07) shl 8) or b20) * 0.1953125f - 100.0f
-                        else -> {
-                            val leanA = (((b19 and 0x07) shl 8) or b20) * 0.1953125f - 100.0f
-                            val leanB = (((b19 and 0x0F) shl 8) or b20) * 0.1f
-                            if (leanA in -90.0f..90.0f) leanA else leanB
-                        }
-                    }
-                }
-            }
-
-            // Wheelie / Stoppie Angle with InfoConfig (0x40) scaling
-            val whMode = getInfoConfigMode(11, 0x0C)
-            var wheelieAngle = 0.0f
-            var wheelieFlag = 0
-            if (data.size > wheelieOffset + 2) {
-                wheelieFlag = data[wheelieOffset].toInt() and 0x03
-                val b22 = data[wheelieOffset + 1].toInt() and 0xFF
-                val b23 = data[wheelieOffset + 2].toInt() and 0xFF
-                if (b22 != 0xFF || b23 != 0xFF) {
-                    wheelieAngle = when (whMode) {
-                        1 -> (((b22 and 0x0F) shl 8) or b23) * 0.1f
-                        0 -> (((b22 and 0x07) shl 8) or b23) * 0.09765625f
-                        else -> {
-                            val angA = (((b22 and 0x07) shl 8) or b23) * 0.09765625f
-                            val angB = (((b22 and 0x0F) shl 8) or b23) * 0.1f
-                            if (angA in 0.0f..60.0f) angA else if (angB in 0.0f..60.0f) angB else 0.0f
-                        }
-                    }
-                }
-            }
-
-            // Front Brake Pressure
-            var brakePressure = 0.0f
-            if (data.size > brakeOffset + 4) {
-                val b35 = data[brakeOffset].toInt() and 0xFF
-                val b36 = data[brakeOffset + 1].toInt() and 0xFF
-                val b39 = data[brakeOffset + 4].toInt() and 0xFF
-                if (b35 != 0xFF && b36 != 0xFF && b39 != 0xFF) {
-                    brakePressure = b39 * 0.1953125f
-                }
-            }
-
-            // Cruise Control (Frame 0x4A Block 85, byte 87 bits 1 & 0)
-            var cruiseState: String? = null
-            var cruiseSetSpeed: Int? = null
-            if (data.size > 87) {
-                val b85 = data[85].toInt() and 0xFF
-                val b86 = data[86].toInt() and 0xFF
-                // Block 85 header present if markers are not 0xFF
-                if (b85 != 0xFF && b86 != 0xFF) {
-                    val cByte = data[87].toInt() and 0xFF
-                    if (cByte != 0xFF) {
-                        val cruiseWorking = (cByte and 0x02) != 0
-                        val cruiseOn = (cByte and 0x01) != 0
-                        cruiseState = when {
-                            cruiseWorking -> "ACTIVE"
-                            cruiseOn -> "READY"
-                            else -> "OFF"
-                        }
-                        if (cruiseWorking) {
-                            cruiseSetSpeed = if (speed > 0f) speed.toInt() else null
-                        }
-                    }
-                }
-            }
-
-            val absLean = kotlin.math.abs(lean)
-            val leanDir = if (lean < -1.0f) "LEFT" else if (lean > 1.0f) "RIGHT" else "CENTER"
-
-            onTelemetryReceived(
-                RawTelemetryPacket(
-                    speed = speed,
-                    rpm = rpm,
-                    gear = gear,
-                    throttle = throttle,
-                    leanAngle = absLean,
-                    leanDirection = leanDir,
-                    maxLeanLeft = if (lean < -1.0f) absLean else null,
-                    maxLeanRight = if (lean > 1.0f) lean else null,
-                    wheelieAngle = wheelieAngle,
-                    wheelieFlag = wheelieFlag,
-                    frontBrakePressure = brakePressure,
-                    cruiseState = cruiseState,
-                    cruiseSetSpeed = cruiseSetSpeed
-                )
-            )
-            return
-        }
-
-        // ── Frame 0x41: 12V ECU Battery & Fuel ──
-        if (frameId == 0x41 && data.size > 14) {
-            val battRaw = data[14].toInt() and 0xFF
-            val ecuBattery = if (battRaw != 0xFF && battRaw > 0) (battRaw / 12.23f) else null
-            val fuelGauge = if (data.size > 30) (data[30].toInt() and 0x0F) else null
-
-            onTelemetryReceived(
-                RawTelemetryPacket(
-                    ecuBattery = ecuBattery,
-                    fuelGaugeBars = fuelGauge
-                )
-            )
-        }
-
-        // ── Frame 0x03: Model & VIN Information (ASCII chunks 02 71 / 02 72 / 02 73) ──
-        if (frameId == 0x03) {
-            val parts = arrayOfNulls<String>(3)
-            var i = 5
-            while (i + 1 < data.size) {
-                val marker = data[i].toInt() and 0xFF
-                val tag = data[i + 1].toInt() and 0xFF
-                if (marker == 0x02 && tag in 0x71..0x73) {
-                    val sb = StringBuilder()
-                    var k = i + 2
-                    while (k < i + 10 && k < data.size) {
-                        val c = data[k].toInt() and 0xFF
-                        if (c == 0xFF || c == 0) break
-                        if (c in 0x20..0x7E) sb.append(c.toChar())
-                        k++
-                    }
-                    parts[tag - 0x71] = sb.toString().trim()
-                }
-                i += 10
-            }
-            val rawCode = if (!parts[0].isNullOrBlank()) parts[0] else null
-            val vin = if (rawCode != null && !parts[1].isNullOrBlank()) {
-                (parts[0] ?: "") + (parts[1] ?: "") + (parts[2] ?: "")
-            } else null
-            val model = if (!rawCode.isNullOrBlank() || !vin.isNullOrBlank()) {
-                BikeModelDecoder.decode(rawCode, vin).ifBlank { rawCode }
-            } else null
-
-            if (model != null) {
-                LogStore.logEvent("🏍️ Bike Model Identified: $model (Raw: ${rawCode ?: "N/A"}, VIN: ${vin ?: "N/A"})")
-            }
-            onTelemetryReceived(RawTelemetryPacket(bikeModel = model, vin = vin))
-        }
-
-        // ── Frame 0x48: Rider Settings (Riding Mode, KTRC, KQS, Power Mode) ──
-        if (frameId == 0x48) {
-            val bModeKtrc: Int? = when {
-                data.size >= 20 && (data[18].toInt() and 0xFF) != 0xFF -> data[18].toInt() and 0xFF
-                data.size in 10..19 && (data[8].toInt() and 0xFF) != 0xFF -> data[8].toInt() and 0xFF
-                else -> null
-            }
-            val bKqsPower: Int? = when {
-                data.size >= 20 && (data[19].toInt() and 0xFF) != 0xFF -> data[19].toInt() and 0xFF
-                data.size in 10..19 && (data[9].toInt() and 0xFF) != 0xFF -> data[9].toInt() and 0xFF
-                else -> null
-            }
-
-            var modeStr: String? = null
-            var ktrcStr: String? = null
-            var powerStr: String? = null
-            var kqsStr: String? = null
-
-            if (bModeKtrc != null) {
-                val rawMode = bModeKtrc and 0x07
-                modeStr = when (rawMode) {
-                    1 -> "SPORT"
-                    2 -> "ROAD"
-                    3 -> "RAIN"
-                    4 -> "RIDER"
-                    5 -> "RIDER 2"
-                    6 -> "RIDER 3"
-                    7 -> "RIDER 4"
-                    else -> null
-                }
-
-                val rawKtrc = (bModeKtrc and 0x78) shr 3
-                ktrcStr = when (rawKtrc) {
-                    0, 10 -> "OFF"
-                    in 1..5 -> rawKtrc.toString()
-                    else -> null
-                }
-            }
-
-            if (bKqsPower != null) {
-                val rawPower = bKqsPower and 0x03
-                powerStr = when (rawPower) {
-                    1 -> "FULL"
-                    2 -> "MIDDLE"
-                    3 -> "LOW"
-                    else -> null
-                }
-
-                val rawKqs = (bKqsPower and 0x60) shr 5
-                kqsStr = when (rawKqs) {
-                    1 -> "OFF"
-                    2 -> "ON"
-                    else -> null
-                }
-            }
-
-            LogStore.logEvent("RX 0x48 VehicleSettings: mode=$modeStr, ktrc=$ktrcStr, power=$powerStr, kqs=$kqsStr (bModeKtrc=0x${bModeKtrc?.let { "%02X".format(it) } ?: "null"})")
-            if (modeStr != null || ktrcStr != null || powerStr != null || kqsStr != null) {
-                onTelemetryReceived(
-                    RawTelemetryPacket(
-                        ktrcLevel = ktrcStr,
-                        ridingMode = modeStr,
-                        kqsStatus = kqsStr,
-                        powerMode = powerStr
-                    )
-                )
-            }
-        }
-
-        // ── Frame 0x4B: Suspension & IMU (45° Physical Tilt Corrected) ──
-        if (frameId == 0x4B && data.size >= 43) {
-            val ayG = readImuAxis(data, 15, 16, 22, 21) // Y axis
-            val axG = readImuAxis(data, 25, 26, 32, 31) // X axis
-            val azG = readImuAxis(data, 35, 36, 42, 41) // Z axis (lateral)
-
-            var longitudinalG: Float? = null
-
-            if (axG != null && ayG != null) {
-                val sin45 = 0.70710678f
-                // Bike 6-axis IMU is mounted at 45° about lateral axis
-                val rawLongG = (axG - ayG) * sin45
-                // Deadband to ensure stationary reading is strictly 0.00 G
-                longitudinalG = if (kotlin.math.abs(rawLongG) < 0.05f) 0.0f else rawLongG
-            }
-
-            // Wheel speed fallback from block 45
-            var frontKmh: Float? = null
-            if (data.size > 48) {
-                val blk5Ok = !(data[45].toInt() == -1 && data[46].toInt() == -1)
-                if (blk5Ok) {
-                    val frontRaw = ((data[47].toInt() and 0xFF) shl 8) or (data[48].toInt() and 0xFF)
-                    if (frontRaw != 0xFFFF) {
-                        val spd = (frontRaw * 400.0f) / 32768.0f
-                        if (spd in 0.1f..320f) {
-                            frontKmh = spd
-                        }
-                    }
-                }
-            }
-
-            // Frame 0x4B byte 51 carries TCS intervention levels (tcs_level_hb & lb)
-            var tcsActiveFromImu: Boolean? = null
-            if (data.size >= 52) {
-                val tcsByte = data[51].toInt() and 0xFF
-                val tcsHb = (tcsByte shr 5) and 0x07
-                val tcsLb = (tcsByte shr 2) and 0x07
-                tcsActiveFromImu = (tcsHb > 0 || tcsLb > 0)
-            }
-
-            if (longitudinalG != null && longitudinalG < -2.5f) {
-                com.kalaiselvan.ride.crash.CrashAlertManager.triggerFromBikeImu()
-            }
-
-            if (longitudinalG != null || frontKmh != null || tcsActiveFromImu != null) {
-                onTelemetryReceived(
-                    RawTelemetryPacket(
-                        speed = frontKmh,
-                        accelG = longitudinalG, // 0.00 G stationary! Positive = accelerating, Negative = braking
-                        ktrcActive = tcsActiveFromImu
-                    )
-                )
-            }
-        }
-
-        // ── Frame 0x45: Riding Log Extension (Coolant Temp, Intake Air Temp, Instant Fuel) ──
-        if (frameId == 0x45 && data.size >= 21) {
-            val b17 = data[17].toInt() and 0xFF
-            val b20 = data[20].toInt() and 0xFF
-            // Temperatures per motorcycle cluster spec: water b17 - 40, intake b20 - 40
-            // 0xFF and 0x00 indicate disconnected / absent sensors (-40°C is bottom of scale)
-            val waterTemp = if (b17 != 0xFF && b17 != 0x00 && b17 in 41..190) b17 - 40 else null
-            val airTemp = if (b20 != 0xFF && b20 != 0x00 && b20 in 41..120) b20 - 40 else null
-
-            var instFuel: Float? = null
-            if (data.size >= 29) {
-                val b27 = data[27].toInt() and 0xFF
-                val b28 = data[28].toInt() and 0xFF
-                if (b27 != 0xFF && b28 != 0xFF) {
-                    val rawFuel = ((b27 and 0x03) shl 8) or b28
-                    if (rawFuel in 1..999) {
-                        instFuel = rawFuel * 0.1f
-                    }
-                }
-            }
-
-            var odoLong: Int? = null
-            var fuelBarsLong: Int? = null
-            var avgMilLong: Float? = null
-            var battLong: Float? = null
-
-            if (data.size > 59) {
-                val b57 = data[57].toInt() and 0xFF
-                val b58 = data[58].toInt() and 0xFF
-                val b59 = data[59].toInt() and 0xFF
-                if (b57 != 0xFF && b58 != 0xFF && b59 != 0xFF) {
-                    odoLong = ((b57 and 0x0F) shl 16) or (b58 shl 8) or b59
-                }
-            }
-            if (data.size > 60) {
-                val b60 = data[60].toInt() and 0x0F
-                if (b60 in 0..6) fuelBarsLong = b60
-            }
-            if (data.size > 63) {
-                val b62 = data[62].toInt() and 0xFF
-                val b63 = data[63].toInt() and 0xFF
-                if (b62 != 0xFF && b63 != 0xFF) {
-                    avgMilLong = (((b62 and 0x03) shl 8) or b63) * 0.1f
-                }
-            }
-            if (data.size > 64) {
-                val b64 = data[64].toInt() and 0xFF
-                if (b64 != 0xFF && b64 > 0) battLong = b64 * 0.1f
-            }
-
-            if (waterTemp != null || airTemp != null || instFuel != null || odoLong != null || fuelBarsLong != null || avgMilLong != null || battLong != null) {
-                onTelemetryReceived(
-                    RawTelemetryPacket(
-                        waterTemp = waterTemp,
-                        inletAirTemp = airTemp,
-                        instantFuelConsumption = instFuel,
-                        odometer = odoLong,
-                        fuelGaugeBars = fuelBarsLong,
-                        avgFuelMileage = avgMilLong,
-                        ecuBattery = battLong
-                    )
-                )
-            }
-        }
-
-        // ── TLV Scanner (0x20, 0x40, 0x41, 0x45, 0x47) ──
-        if (frameId == 0x20 || frameId == 0x40 || frameId == 0x41 || frameId == 0x45 || frameId == 0x47) {
-            var i = 5
-            while (i < data.size - 2) {
-                if (data[i].toInt() == 0x05) {
-                    val tag = data[i + 1].toInt() and 0xFF
-                    val tagPos = i
-
-                    when (tag) {
-                        0x11 -> { // RPM, Speed, Gear, Fuel
-                            if (tagPos + 5 < data.size) {
-                                val b2 = data[tagPos + 2].toInt() and 0xFF
-                                val b3 = data[tagPos + 3].toInt() and 0xFF
-                                val b4 = data[tagPos + 4].toInt() and 0xFF
-                                val b5 = data[tagPos + 5].toInt() and 0xFF
-
-                                val rpmRaw = ((b2 shl 8) or b3) and 0x7FFF
-                                val rpm = if (b2 < 0xF0 && rpmRaw > 0 && rpmRaw < 0x7FFF) rpmRaw.toFloat() else 0f
-                                val speed = if (b4 !in setOf(0x00, 0xC4, 0xFE, 0xFF) && b4 <= 299) b4.toFloat() else 0f
-                                val gearNibble = b5 and 0x0F
-                                val gear = if (gearNibble == 0x0F) 0 else gearNibble
-                                val fuelNibble = (b5 and 0xF0) shr 4
-                                val fuel = if (fuelNibble > 6) 0 else fuelNibble
-
-                                onTelemetryReceived(
-                                    RawTelemetryPacket(
-                                        rpm = rpm,
-                                        speed = speed,
-                                        gear = gear,
-                                        fuelGaugeBars = fuel
-                                    )
-                                )
-                            }
-                            i += 6
-                        }
-
-                        0x17 -> { // Coolant Water Temp / Inlet Air Temp
-                            if (tagPos + 5 < data.size) {
-                                val wRaw = data[tagPos + 2].toInt() and 0xFF
-                                val iRaw = data[tagPos + 5].toInt() and 0xFF
-                                val wTemp = if (wRaw != 0xFF && wRaw != 0x00) wRaw - 39 else null
-                                val iTemp = if (iRaw != 0xFF && iRaw != 0x00) iRaw - 50 else null
-
-                                onTelemetryReceived(
-                                    RawTelemetryPacket(
-                                        waterTemp = wTemp,
-                                        inletAirTemp = iTemp
-                                    )
-                                )
-                            }
-                            i += 6
-                        }
-
-                        0x32 -> { // Peak Lean Angles
-                            if (tagPos + 3 < data.size) {
-                                val leftRaw = data[tagPos + 2].toInt() and 0xFF
-                                val rightRaw = data[tagPos + 3].toInt() and 0xFF
-                                val left = if (leftRaw in setOf(0x3F, 0xFF, 0xD3)) 0f else leftRaw.toFloat()
-                                val right = if (rightRaw in setOf(0x3F, 0xFF, 0xD3)) 0f else rightRaw.toFloat()
-
-                                onTelemetryReceived(
-                                    RawTelemetryPacket(
-                                        maxLeanLeft = if (left > 0) left else null,
-                                        maxLeanRight = if (right > 0) right else null
-                                    )
-                                )
-                            }
-                            i += 4
-                        }
-
-                        0x34 -> { // Odometer + Avg Fuel Mileage
-                            if (tagPos + 9 < data.size) {
-                                val o1 = data[tagPos + 3].toInt() and 0xFF
-                                val o2 = data[tagPos + 4].toInt() and 0xFF
-                                val odo = (o1 shl 8) or o2
-
-                                val avgRaw = data[tagPos + 8].toInt() and 0xFF
-                                val instRaw = data[tagPos + 9].toInt() and 0xFF
-                                val avgFuel = if (avgRaw != 0xFF && avgRaw != 0) avgRaw * 0.1f else 0.0f
-                                val instFuel = if (instRaw != 0xFF && instRaw != 0) instRaw * 0.1f else 0.0f
-
-                                onTelemetryReceived(
-                                    RawTelemetryPacket(
-                                        odometer = odo,
-                                        avgFuelMileage = avgFuel,
-                                        instantFuelConsumption = instFuel
-                                    )
-                                )
-                            }
-                            i += 10
-                        }
-
-                        0x35 -> { // Trip A, Trip B, Avg Speed
-                            if (tagPos + 9 < data.size) {
-                                val ta1 = data[tagPos + 3].toInt() and 0xFF
-                                val ta2 = data[tagPos + 4].toInt() and 0xFF
-                                val tripA = ((ta1 shl 8) or ta2) * 0.1f
-
-                                val tb1 = data[tagPos + 6].toInt() and 0xFF
-                                val tb2 = data[tagPos + 7].toInt() and 0xFF
-                                val tripB = ((tb1 shl 8) or tb2) * 0.1f
-
-                                val avgSpeedRaw = data[tagPos + 8].toInt() and 0xFF
-                                val avgSpeed = if (avgSpeedRaw != 0xFF) avgSpeedRaw else 0
-
-                                onTelemetryReceived(
-                                    RawTelemetryPacket(
-                                        tripA = tripA,
-                                        tripB = tripB,
-                                        avgSpeed = avgSpeed
-                                    )
-                                )
-                            }
-                            i += 10
-                        }
-
-                        else -> i += 2
-                    }
-                } else {
-                    i++
-                }
-            }
-        }
+        result.packets.forEach { onTelemetryReceived(it) }
     }
 
     private fun sendInitial1B() {
@@ -1693,9 +1468,15 @@ class BikeGattManager(
         LogStore.logEvent("Dash Clock Sync sent: %02d/%02d/%04d %02d:%02d:%02d".format(day, month, year, hour, minute, second))
     }
 
-    fun sendPhoneStatus(forcedBatteryPct: Int? = null, forcedCharging: Boolean? = null) {
+    fun sendPhoneStatus(
+        forcedBatteryPct: Int? = null,
+        forcedCharging: Boolean? = null,
+        healthProbe: Boolean = false
+    ) {
         val prefs = com.kalaiselvan.ride.preferences.AppPreferences.getInstance(context).userPreferences.value
-        if (!prefs.phoneBatteryMirroring && forcedBatteryPct == null) {
+        // A health probe still sends 0x13 when battery mirroring is off: the bike echo is the only
+        // way to tell that a silent call-time link is alive.
+        if (!prefs.phoneBatteryMirroring && forcedBatteryPct == null && !healthProbe) {
             return
         }
         val batteryStatus: Intent? = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -1731,17 +1512,32 @@ class BikeGattManager(
      * @param status 0 for Added/Active, 2 for Removed/Clear
      */
     @Volatile
-    var isCallActive: Boolean = false
+    var callState: CallStateResolver.CallState = CallStateResolver.CallState()
         private set
 
-    @Volatile
-    var isTftCallIndicatorShown: Boolean = false
-        private set
+    // Backward-compatible views onto the consolidated state.
+    var isCallActive: Boolean
+        get() = callState.appFlag
+        private set(value) { callState = callState.copy(appFlag = value) }
+    var isTftCallIndicatorShown: Boolean
+        get() = callState.tftShown
+        private set(value) { callState = callState.copy(tftShown = value) }
+    private var notifCallActive: Boolean
+        get() = callState.notifFlag
+        private set(value) { callState = callState.copy(notifFlag = value) }
+    private var telephonyCallActive: Boolean
+        get() = callState.telephonyFlag
+        private set(value) { callState = callState.copy(telephonyFlag = value) }
 
     @Volatile
-    private var notifCallActive: Boolean = false
-    @Volatile
-    private var telephonyCallActive: Boolean = false
+    private var lastCallBreakdown: String? = null
+
+    /** Single mutation point for the consolidated call state. */
+    private fun updateCallState(transform: (CallStateResolver.CallState) -> CallStateResolver.CallState): CallStateResolver.CallState {
+        val next = transform(callState)
+        callState = next
+        return next
+    }
     private var telephonyCallbackRef: Any? = null
     private var telephonyRegistered: Boolean = false
 
@@ -1756,7 +1552,7 @@ class BikeGattManager(
         val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager ?: return
         try {
             @Suppress("DEPRECATION")
-            telephonyCallActive = (tm.callState != android.telephony.TelephonyManager.CALL_STATE_IDLE)
+            updateCallState { it.copy(telephonyFlag = (tm.callState != android.telephony.TelephonyManager.CALL_STATE_IDLE)) }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val cb = object : android.telephony.TelephonyCallback(), android.telephony.TelephonyCallback.CallStateListener {
                     override fun onCallStateChanged(state: Int) {
@@ -1792,7 +1588,7 @@ class BikeGattManager(
         val ref = telephonyCallbackRef
         telephonyRegistered = false
         telephonyCallbackRef = null
-        telephonyCallActive = false
+        updateCallState { it.copy(telephonyFlag = false) }
         if (tm != null && ref != null) {
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && ref is android.telephony.TelephonyCallback) {
@@ -1808,14 +1604,61 @@ class BikeGattManager(
     private fun onTelephonyCallStateChanged(state: Int) {
         val wasActive = telephonyCallActive
         val active = (state != android.telephony.TelephonyManager.CALL_STATE_IDLE)
-        telephonyCallActive = active
+        updateCallState { it.copy(telephonyFlag = active) }
         if (wasActive && !active) {
             // Cellular call ended: clear any lingering dialer notification keys so TFT clears immediately
-            notifCallActive = false
+            updateCallState { it.copy(notifFlag = false) }
             com.kalaiselvan.ride.notifications.BikeNotificationListenerService.clearCallKeys()
         }
         LogStore.logEvent("Telephony call state changed: state=$state (active=$active)")
         reconcileCallState()
+        if (!active && markCallEndedIfNeeded()) {
+            onCallEnded()
+        }
+    }
+
+    /**
+     * Call-end recovery. A long call can leave the link down and the TFT on the call screen.
+     * Always clear the call indicator, resend phone status and navigation, and reconnect if needed.
+     */
+    private fun onCallEnded() {
+        val mac = lastMac ?: AppPreferences.getInstance(context).userPreferences.value.lastBikeMac
+        // GATT writes must not run on the main thread, so the whole resend happens off it.
+        scope.launch {
+            if (isPhoneCallOngoing()) return@launch
+            val now = android.os.SystemClock.elapsedRealtime()
+            val linkAlive = bluetoothGatt != null && writeChar != null &&
+                (now - lastLinkAliveAt) < BleConnectionPolicy.NORMAL_STALE_LINK_MS
+
+            if (linkAlive) {
+                LogStore.logEvent("Call ended: link is up. Resending call clear, phone status and navigation.")
+                forceClearCallIndicator()
+                sendPhoneStatus()
+                sendInitial48()
+                sendInitial1B()
+                delay(400)
+                if (!isPhoneCallOngoing()) restoreCachedNavigation("0x14 CallEndedResend")
+                return@launch
+            }
+
+            if (manualDisconnect || mac.isBlank() || !BluetoothAdapter.checkBluetoothAddress(mac)) return@launch
+            LogStore.logEvent("Call ended: link is down or stale. Forcing a fresh connection to $mac.")
+            consecutiveFailedConnects = 0
+            consecutiveRapidDisconnects = 0
+            isActivelyReconnecting = true
+            reconnectJob?.cancel()
+            reconnectJob = scope.launch {
+                delay(300)
+                if (!manualDisconnect) connect(mac, isAutoConnect = false, isDirect = true)
+            }
+        }
+    }
+
+    /** Sends frame 0x12 status 2 even when our flag says the TFT never showed the call screen. */
+    private fun forceClearCallIndicator() {
+        if (isPhoneCallOngoing()) return
+        updateCallState { it.copy(tftShown = false) }
+        sendNotification(1, 2)
     }
 
     fun isSystemCallOngoing(): Boolean {
@@ -1846,17 +1689,63 @@ class BikeGattManager(
         return false
     }
 
-    fun isPhoneCallOngoing(): Boolean {
-        return isCallActive ||
-            notifCallActive ||
-            com.kalaiselvan.ride.notifications.BikeNotificationListenerService.hasActiveCallNotification() ||
-            isSystemCallOngoing()
+    /** Reads every real call source once, so the decision is the same in all places. */
+    private fun callInputs(): CallStateResolver.Inputs {
+        val am = try {
+            context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+        } catch (_: Exception) {
+            null
+        }
+        val tmCallState = try {
+            val hasPhonePermission = androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.READ_PHONE_STATE
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!hasPhonePermission) {
+                -1
+            } else {
+                val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager
+                @Suppress("DEPRECATION")
+                tm?.callState ?: -1
+            }
+        } catch (_: Exception) {
+            -1
+        }
+        return CallStateResolver.Inputs(
+            appFlag = isCallActive,
+            notifFlag = notifCallActive,
+            notifKeys = com.kalaiselvan.ride.notifications.BikeNotificationListenerService.hasActiveCallNotification(),
+            telephonyFlag = telephonyCallActive,
+            audioMode = am?.mode ?: -1,
+            tmCallState = tmCallState
+        )
+    }
+
+    fun isPhoneCallOngoing(): Boolean = CallStateResolver.isCallOngoing(callInputs())
+
+    /**
+     * Names every input of [isPhoneCallOngoing] with its current value, so a stuck
+     * "call active" state shows which input keeps it on.
+     */
+    private fun callStateBreakdown(): String {
+        val i = callInputs()
+        return "callSrc[appFlag=${i.appFlag} notifFlag=${i.notifFlag} notifKeys=${i.notifKeys} " +
+            "telephonyFlag=${i.telephonyFlag} tmCallState=${i.tmCallState} audioMode=${i.audioMode} " +
+            "tftShown=$isTftCallIndicatorShown]"
     }
 
     private fun reconcileCallState() {
-        val hasNotif = com.kalaiselvan.ride.notifications.BikeNotificationListenerService.hasActiveCallNotification()
-        val ongoingNow = hasNotif || isSystemCallOngoing()
-        isCallActive = ongoingNow
+        val inputs = callInputs()
+        // Only the live sources decide here. Stored flags are not inputs, or they could never clear.
+        callState = CallStateResolver.reconcile(callState, inputs.notifKeys, inputs.osCall)
+        val ongoingNow = inputs.notifKeys || inputs.osCall
+
+        // One line per change proves what turned the call state on or off.
+        val breakdown = callStateBreakdown()
+        if (breakdown != lastCallBreakdown) {
+            lastCallBreakdown = breakdown
+            LogStore.logEvent("Call state: ongoing=$ongoingNow $breakdown")
+        }
 
         val gatt = bluetoothGatt
         if (gatt != null && writeChar != null) {
@@ -1880,23 +1769,21 @@ class BikeGattManager(
     fun sendNotification(type: Int, status: Int) {
         if (type == 1) { // 1 = Call
             if (status == 0) {
-                notifCallActive = true
-                isCallActive = true
+                updateCallState { it.copy(notifFlag = true, appFlag = true) }
                 applyConnectionPriorityIfNeeded(bluetoothGatt)
                 if (isTftCallIndicatorShown) {
                     // Already illuminated on TFT for this call; avoid spamming 0x12 on Dialer chronometer updates
                     return
                 }
-                isTftCallIndicatorShown = true
+                updateCallState { it.copy(tftShown = true) }
             } else {
-                notifCallActive = false
+                updateCallState { it.copy(notifFlag = false) }
                 if (isSystemCallOngoing()) {
                     // Notification removed while call is still active (e.g. Ringing -> Answered notification swap)
-                    isCallActive = true
+                    updateCallState { it.copy(appFlag = true) }
                     return
                 }
-                isCallActive = false
-                isTftCallIndicatorShown = false
+                updateCallState { it.copy(appFlag = false, tftShown = false) }
                 applyConnectionPriorityIfNeeded(bluetoothGatt)
                 scope.launch {
                     delay(300) // Brief delay to let cluster finish clearing call popup
@@ -1965,15 +1852,17 @@ class BikeGattManager(
 
         activeNavState = NavState(mode, icon, distance, unit)
         val frame = buildNavigationPacket(mode, icon, distance, unit)
+        val unitLabel = if (unit == 3) "ft" else "m"
+        val distanceInMeters = if (unit == 3) Math.round(distance * 0.3048).toInt() else distance
         enqueueWrite(frame, "0x14 Nav(mode=$mode, icon=$icon, dist=$distance, unit=$unit)", urgent = true)
-        LogStore.logEvent("TFT Navigation Queued: mode=$mode, icon=$icon, dist=$distance, unit=$unit")
+        LogStore.logEvent("TFT Navigation Queued: mode=$mode, icon=$icon, dist=$distance$unitLabel (unit=$unit)")
         val effectiveInstruction = instruction.ifBlank {
-            if (icon == 43) "Destination Arrived" else "Turn in ${distance}m"
+            if (icon == 43) "Destination Arrived" else "Turn in $distance$unitLabel"
         }
         TelemetryEngine.getInstance(context).updateNavigationState(
             isActive = true,
             instruction = effectiveInstruction,
-            distanceMeters = distance,
+            distanceMeters = distanceInMeters,
             iconId = icon
         )
     }
@@ -2006,8 +1895,33 @@ class BikeGattManager(
             return
         }
 
+        LogStore.logDebug(
+            "BleGatt",
+            "connect() called: mac=$macAddress autoConnect=$isAutoConnect direct=$isDirect " +
+                "connected=$isConnected handshaking=$isGattConnectedOrHandshaking gatt=${bluetoothGatt != null} " +
+                "call=${isPhoneCallOngoing()} activeReconnect=$isActivelyReconnecting"
+        )
+
         manualDisconnect = false
         startTelephonyMonitoring()
+        startCallWatch()
+
+        // A link with no traffic at all is a zombie: close it so a fresh one can start.
+        if (isConnected || isGattConnectedOrHandshaking) {
+            val silentMs = android.os.SystemClock.elapsedRealtime() - lastLinkAliveAt
+            val staleAfterMs = if (isPhoneCallOngoing()) {
+                BleConnectionPolicy.CALL_ECHO_REBUILD_MS
+            } else {
+                BleConnectionPolicy.NORMAL_STALE_LINK_MS
+            }
+            if (BleConnectionPolicy.shouldRebuildStaleLink(true, silentMs, staleAfterMs)) {
+                LogStore.logEvent("Existing link silent for ${silentMs / 1000}s. Closing it before connecting again.")
+                val stale = bluetoothGatt
+                bluetoothGatt = null
+                cleanUpConnection()
+                closeGattSafely(stale, callDisconnect = true)
+            }
+        }
 
         // 1. Guard: If already connected or mid-handshake to this device, never tear down the active link
         if ((isConnected || isGattConnectedOrHandshaking) && lastMac == macAddress) {
@@ -2028,9 +1942,17 @@ class BikeGattManager(
         }
 
         if (lastMac != macAddress) {
-            retryCount = 0
             lastMac = macAddress
             consecutiveFailedConnects = 0
+        }
+        // Cancel any active slow recovery when a direct connect starts so it cannot tear down this attempt.
+        if (isDirect) {
+            slowRetryJob?.cancel()
+            slowRetryJob = null
+            isSlowRecoveryArmed = false
+            slowRetryAttempts = 0
+        } else if (slowRetryJob?.isActive != true) {
+            slowRetryAttempts = 0
         }
         val device = adapter?.getRemoteDevice(macAddress)
         if (device == null) {
@@ -2051,6 +1973,15 @@ class BikeGattManager(
         if (oldGatt != null) {
             cleanUpConnection()
             closeGattSafely(oldGatt, callDisconnect = true)
+        }
+        // A new link must not inherit frames queued while the old link was down.
+        synchronized(queueLock) {
+            urgentQueue.clear()
+            normalQueue.clear()
+            busy = false
+            waiting = WAIT_NONE
+            busyRetries = 0
+            currentOpStartedAt = 0L
         }
 
         val effectiveAutoConnect = if (isDirect) false else isAutoConnect
@@ -2076,10 +2007,11 @@ class BikeGattManager(
             directConnectTimeoutJob = scope.launch {
                 delay(DIRECT_CONNECT_TIMEOUT_MS)
                 withContext(Dispatchers.Main) {
-                    if (bluetoothGatt === newGatt && !isConnected && !isGattConnectedOrHandshaking) {
+                    if (bluetoothGatt === newGatt && !isConnected && !handshakeStarted) {
                         LogStore.logEvent("Direct connect timed out after ${DIRECT_CONNECT_TIMEOUT_MS / 1000}s.")
                         isDirectConnectInProgress = false
                         bluetoothGatt = null
+                        cleanUpConnection()
                         closeGattSafely(newGatt, callDisconnect = true)
 
                         val callOngoing = isPhoneCallOngoing()
@@ -2111,6 +2043,7 @@ class BikeGattManager(
                         }
 
                         isActivelyReconnecting = false
+                        armSlowRecovery("direct connect timeout")
                         onConnectionChanged(ConnectionStatus.DISCONNECTED)
                         BackgroundBleScanner.arm(context)
                         onReconnectStandbyEntered?.invoke()
@@ -2127,6 +2060,8 @@ class BikeGattManager(
         reconnectJob?.cancel()
         reconnectJob = null
         stopTelephonyMonitoring()
+        cancelConnectionJobs()
+        wasCallOngoing = false
         cleanUpConnection()
         val gatt = bluetoothGatt
         bluetoothGatt = null
@@ -2148,12 +2083,14 @@ class BikeGattManager(
     }
 
     fun disconnect() {
+        LogStore.logDebug("BleGatt", "disconnect() called: closing link and cancelling retry jobs")
         manualDisconnect = true
         isActivelyReconnecting = false
         reconnectJob?.cancel()
         reconnectJob = null
         stopTelephonyMonitoring()
-        retryCount = 0
+        cancelConnectionJobs()
+        wasCallOngoing = false
         consecutiveFailedConnects = 0
         consecutiveRapidDisconnects = 0
         activeNavState = null
