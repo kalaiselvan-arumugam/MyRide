@@ -87,3 +87,8 @@ generate_audio.py
 
 # Local log captures (adb / in-app export)
 logs/
+
+# Local helper scripts & site files
+copy-local-files.bat
+docs/favicon.png
+docs/index.html
