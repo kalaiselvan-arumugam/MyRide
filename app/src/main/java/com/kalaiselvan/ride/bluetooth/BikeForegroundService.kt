@@ -85,7 +85,7 @@ class BikeForegroundService : Service() {
             }
             val engine = com.kalaiselvan.ride.telemetry.TelemetryEngine.getInstance(context)
             val isConnectingAllowed = allowConnecting &&
-                (engine.state.value.isBtConnecting || engine.isActivelyReconnecting() || engine.isSlowRecoveryArmed())
+                (engine.state.value.isBtConnecting || engine.isActivelyReconnecting() || engine.isSlowRecoveryArmed() || engine.isPausedForBtCall())
             if (!engine.state.value.isBtConnected && !engine.state.value.isNavActive && !isConnectingAllowed) {
                 // Do not start foreground service / show notification while completely idle/disconnected
                 return
@@ -281,7 +281,8 @@ class BikeForegroundService : Service() {
                         statusText.contains("Live", ignoreCase = true) ||
                         statusText.contains("Ready", ignoreCase = true) ||
                         engine.state.value.isNavActive ||
-                        engine.isActivelyReconnecting()
+                        engine.isActivelyReconnecting() ||
+                        engine.isPausedForBtCall()
                 if (isConnectedOrActive) {
                     acquireWakeLock()
                 } else {
@@ -423,7 +424,9 @@ class BikeForegroundService : Service() {
                 statusText.contains("Ready", ignoreCase = true) ||
                 engine.state.value.isNavActive ||
                 engine.isActivelyReconnecting() ||
-                statusText.contains("Reconnecting", ignoreCase = true)
+                engine.isPausedForBtCall() ||
+                statusText.contains("Reconnecting", ignoreCase = true) ||
+                statusText.contains("Paused during BT call", ignoreCase = true)
 
         if (isConnectedOrActive) {
             acquireWakeLock()

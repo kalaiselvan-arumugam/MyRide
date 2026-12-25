@@ -188,6 +188,8 @@ data class UserPreferences(
     val crashEmergencyContacts: String = "[]",
     val crashNotifiedContacts: String = "[]",
     val simPhoneOverrides: String = "{}",
+    // Outgoing call BT SCO coexistence workaround (Experimental)
+    val autoReconnectAfterOutgoingCall: Boolean = false,
     // Audio Cockpit & Helmet Alerts
     val audioAlertsEnabled: Boolean = false,
     val audioRevLimitAlert: Boolean = true,
@@ -296,6 +298,7 @@ class AppPreferences private constructor(context: Context) {
         private const val KEY_CRASH_SIM_ID = "crash_sms_subscription_id"
         private const val KEY_CRASH_CONTACTS = "crash_emergency_contacts"
         private const val KEY_CRASH_NOTIFIED = "crash_notified_contacts"
+        private const val KEY_AUTO_RECONNECT_OUTGOING_CALL = "auto_reconnect_after_outgoing_call"
         private const val KEY_SIM_OVERRIDES = "sim_phone_overrides"
         private const val KEY_AUDIO_ALERTS_ENABLED = "audio_alerts_enabled"
         private const val KEY_AUDIO_REV_LIMIT = "audio_rev_limit_alert"
@@ -486,6 +489,7 @@ class AppPreferences private constructor(context: Context) {
             crashSmsSubscriptionId = prefs.getInt(KEY_CRASH_SIM_ID, -1),
             crashEmergencyContacts = prefs.getString(KEY_CRASH_CONTACTS, "[]") ?: "[]",
             crashNotifiedContacts = prefs.getString(KEY_CRASH_NOTIFIED, "[]") ?: "[]",
+            autoReconnectAfterOutgoingCall = prefs.getBoolean(KEY_AUTO_RECONNECT_OUTGOING_CALL, false),
             simPhoneOverrides = prefs.getString(KEY_SIM_OVERRIDES, "{}") ?: "{}",
             audioAlertsEnabled = prefs.getBoolean(KEY_AUDIO_ALERTS_ENABLED, false),
             audioRevLimitAlert = prefs.getBoolean(KEY_AUDIO_REV_LIMIT, true),
@@ -1114,6 +1118,11 @@ class AppPreferences private constructor(context: Context) {
         _userPreferences.value = _userPreferences.value.copy(crashDetectionEnabled = enabled)
     }
 
+    fun setAutoReconnectAfterOutgoingCall(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_RECONNECT_OUTGOING_CALL, enabled).apply()
+        _userPreferences.value = _userPreferences.value.copy(autoReconnectAfterOutgoingCall = enabled)
+    }
+
     fun setCrashSensitivity(sensitivity: CrashSensitivity) {
         prefs.edit().putString(KEY_CRASH_SENSITIVITY, sensitivity.name).apply()
         _userPreferences.value = _userPreferences.value.copy(crashSensitivity = sensitivity)
@@ -1315,6 +1324,7 @@ class AppPreferences private constructor(context: Context) {
 
             // Crash Detection & Emergency SOS
             put("crashDetectionEnabled", p.crashDetectionEnabled)
+            put("autoReconnectAfterOutgoingCall", p.autoReconnectAfterOutgoingCall)
             put("crashSensitivity", p.crashSensitivity.name)
             put("crashCountdownSeconds", p.crashCountdownSeconds)
             put("crashSmsSubscriptionId", p.crashSmsSubscriptionId)
@@ -1507,6 +1517,7 @@ class AppPreferences private constructor(context: Context) {
         // Crash Detection & Emergency SOS (security-sensitive: requires explicit confirmation)
         if (allowSecuritySettings) {
             if (json.has("crashDetectionEnabled")) editor.putBoolean(KEY_CRASH_ENABLED, json.optBoolean("crashDetectionEnabled", false))
+            if (json.has("autoReconnectAfterOutgoingCall")) editor.putBoolean(KEY_AUTO_RECONNECT_OUTGOING_CALL, json.optBoolean("autoReconnectAfterOutgoingCall", false))
             if (json.has("crashSensitivity")) {
                 val cs = json.optString("crashSensitivity", CrashSensitivity.MEDIUM.name)
                 editor.putString(KEY_CRASH_SENSITIVITY, CrashSensitivity.fromName(cs).name)

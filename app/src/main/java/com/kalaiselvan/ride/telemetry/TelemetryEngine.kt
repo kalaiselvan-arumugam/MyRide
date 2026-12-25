@@ -341,6 +341,8 @@ class TelemetryEngine private constructor(
 
     fun isSlowRecoveryArmed(): Boolean = gattManager?.isSlowRecoveryArmed == true
 
+    fun isPausedForBtCall(): Boolean = gattManager?.isPausedForBtCall == true
+
     fun isGattBusyConnecting(): Boolean = gattManager?.isConnectingOrConnected() == true
 
     private fun handleReconnectStandbyEntered() {
@@ -768,6 +770,10 @@ class TelemetryEngine private constructor(
             // Slow retry loop is running: keep the service so the retries are not killed.
             BikeForegroundService.start(context, allowConnecting = true)
             BikeForegroundService.updateNotification(context, "Searching for bike...")
+        } else if (!isExplicitTeardown && gattManager?.isPausedForBtCall == true) {
+            // Paused intentionally for BT SCO call: keep foreground service alive to auto-reconnect when call ends.
+            BikeForegroundService.start(context, allowConnecting = true)
+            BikeForegroundService.updateNotification(context, "Paused during BT call (auto-reconnect)...")
         } else {
             BikeForegroundService.stop(context)
         }

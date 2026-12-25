@@ -1859,6 +1859,41 @@ fun SettingsScreen(
                         )
                     }
 
+                    // Auto Reconnect After Outgoing Call toggle
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Auto Reconnect After Outgoing Call",
+                                color = TextMain,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "Some phones with Bluetooth TWS/intercom headsets crash or freeze the bike TFT firmware during outgoing calls. When enabled, MyRide cleanly disconnects BLE (pausing live telemetry collection) during a Bluetooth call and automatically reconnects and resumes telemetry after the call ends.",
+                                color = TextMuted,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                        }
+                        NeumorphicSwitch(
+                            checked = userPrefs.autoReconnectAfterOutgoingCall,
+                            onCheckedChange = { enabled ->
+                                appPrefs.setAutoReconnectAfterOutgoingCall(enabled)
+                            }
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(TextMuted.copy(alpha = 0.15f))
+                    )
+
                     // Crash Detection master toggle
                     Row(
                         modifier = Modifier.fillMaxWidth(),

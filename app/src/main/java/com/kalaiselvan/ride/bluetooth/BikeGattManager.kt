@@ -165,6 +165,9 @@ class BikeGattManager(
     private var mtuFallbackJob: Job? = null
 
     @Volatile private var manualDisconnect: Boolean = false
+    @Volatile private var disconnectedForBtCall: Boolean = false
+    val isPausedForBtCall: Boolean
+        get() = disconnectedForBtCall
     @Volatile private var servicesDiscoveryStarted: Boolean = false
     @Volatile private var handshakeStarted: Boolean = false
     @Volatile private var lastConnectionPriorityApplied: Int = -1
@@ -173,6 +176,7 @@ class BikeGattManager(
     @Volatile private var lastConnectTime: Long = 0L
     @Volatile private var consecutiveRapidDisconnects: Int = 0
     @Volatile private var consecutiveFailedConnects: Int = 0
+    @Volatile private var consecutiveWriteFailures: Int = 0
     @Volatile private var negotiatedMtu: Int = 23
 
     @Volatile private var lastShiftLampStatus: Int = 0
@@ -203,21 +207,21 @@ class BikeGattManager(
 
     private fun desiredConnectionPriority(): Int {
         return if (isPhoneCallOngoing()) {
-            BluetoothGatt.CONNECTION_PRIORITY_BALANCED
+            BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER
         } else {
             BluetoothGatt.CONNECTION_PRIORITY_HIGH
         }
     }
 
     private fun applyConnectionPriorityIfNeeded(gatt: BluetoothGatt?) {
-        if (gatt == null || gatt !== bluetoothGatt) return
+        if (gatt == null || gatt !== bluetoothGatt || !isConnected) return
         val desired = desiredConnectionPriority()
         if (lastConnectionPriorityApplied == desired) return
         // A GATT request may not run while a write is in flight, so send it through the queue.
         lastConnectionPriorityApplied = desired
-        val label = if (desired == BluetoothGatt.CONNECTION_PRIORITY_BALANCED) "BALANCED (call active)" else "HIGH"
+        val label = if (desired == BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER) "LOW_POWER (call active)" else "HIGH"
         enqueueAction("ConnPriority $label") {
-            if (gatt !== bluetoothGatt) return@enqueueAction
+            if (gatt !== bluetoothGatt || !isConnected) return@enqueueAction
             try {
                 gatt.requestConnectionPriority(desired)
                 LogStore.logEvent("Requested BLE CONNECTION_PRIORITY_$label")
@@ -285,6 +289,13 @@ class BikeGattManager(
                 "rapidBounces=$consecutiveRapidDisconnects failedConnects=$consecutiveFailedConnects " +
                 "call=$callOngoing manualDisconnect=$manualDisconnect hasValidMac=$hasValidMac"
         )
+
+        if (disconnectedForBtCall && !manualDisconnect) {
+            isActivelyReconnecting = false
+            onConnectionChanged(ConnectionStatus.DISCONNECTED)
+            LogStore.logEvent("BLE link paused for BT SCO call; waiting for call end to auto-reconnect.")
+            return
+        }
 
         if (!manualDisconnect && hasValidMac) {
             consecutiveFailedConnects++
@@ -493,7 +504,16 @@ class BikeGattManager(
                 token = currentOpToken
             }
             if (status != BluetoothGatt.GATT_SUCCESS) {
-                LogStore.logEvent("Characteristic write failed, status $status")
+                val failures = ++consecutiveWriteFailures
+                LogStore.logEvent("Characteristic write failed, status $status (streak=$failures)")
+                if (failures >= 3) {
+                    consecutiveWriteFailures = 0
+                    opDone(token)
+                    rebuildLink(gatt, "3 consecutive write failures (last status=$status)")
+                    return
+                }
+            } else {
+                consecutiveWriteFailures = 0
             }
             opDone(token)
         }
@@ -725,15 +745,7 @@ class BikeGattManager(
             opTimeoutJob = null
 
             val callOngoing = isPhoneCallOngoing()
-            if (callOngoing && frame.label.contains("NavKeepAlive")) {
-                // Radio is busy with phone call audio: drop NavKeepAlive to prevent backlog during call screen.
-                // Do NOT drop PhoneStatus so the motorcycle battery indicator remains permanently illuminated!
-                LogStore.logEvent("GATT write busy during active call: dropping periodic ${frame.label}")
-                opDone(token)
-                return
-            }
-
-            // Retry backing off without ever killing the connection
+            // Retry backing off
             if (++busyRetries < 20) {
                 if (urgent) {
                     urgentQueue.addFirst(frame)
@@ -751,9 +763,16 @@ class BikeGattManager(
                     }
                 }
             } else {
-                LogStore.logEvent("Bluetooth write busy limit reached for ${frame.label}: discarding frame to preserve connection")
                 busyRetries = 0
-                opDone(token)
+                val frameId = frame.data[0].toInt() and 0xFF
+                if (frameId == 0x12 || frameId == 0x14) {
+                    LogStore.logEvent("Bluetooth write busy limit reached for critical frame ${frame.label}: rebuilding link")
+                    opDone(token)
+                    rebuildLink(gatt, "write busy limit reached for ${frame.label}")
+                } else {
+                    LogStore.logEvent("Bluetooth write busy limit reached for ${frame.label}: discarding frame to preserve connection")
+                    opDone(token)
+                }
             }
             return
         }
@@ -821,7 +840,9 @@ class BikeGattManager(
             currentOpStartedAt = 0L
         }
         scope.launch {
-            delay(50) // 50 ms pacing delay between BLE GATT packets for meter MCU processing
+            // Give eSCO voice audio breathing room during calls so the shared 2.4 GHz radio doesn't hit LSTO
+            val pacingMs = if (isPhoneCallOngoing()) 300L else 50L
+            delay(pacingMs)
             synchronized(queueLock) {
                 if (bluetoothGatt != null) {
                     busy = false
@@ -863,6 +884,7 @@ class BikeGattManager(
         rssiProbePendingSince = 0L
         currentOpStartedAt = 0L
         probesWithoutData = 0
+        consecutiveWriteFailures = 0
         mtuUpgradeRetried = false
         // isTftCallIndicatorShown is NOT reset here: it describes what the TFT shows, which survives a link drop.
         // The handshake sends a call clear when no call is active, so the TFT can never stay on the call screen.
@@ -993,16 +1015,16 @@ class BikeGattManager(
                 reconcileCallState()
                 val callOngoing = isPhoneCallOngoing()
 
-                // Continuous 1-second navigation refresh (1 Hz) required by motorcycle TFT to keep maneuver arrow on screen.
-                // Pause keep-alive while an incoming or ongoing phone call is actively using the Bluetooth radio.
+                // Continuous 1-second navigation refresh (1 Hz) outside calls.
+                // During a call (eSCO audio active), pause 0x14/0x48/0x1B to avoid starving the 2.4 GHz radio.
                 if (!callOngoing) {
                     restoreCachedNavigation("0x14 NavKeepAlive")
                 }
 
                 // Phone Status (battery % / charging) pulse to motorcycle TFT:
-                // Pulse every 3 seconds in both normal riding and active calls so the TFT battery icon NEVER disappears
-                // and the ECU session never goes stale.
-                if (tick % 3 == 0) {
+                // Every 3s normally, relaxed to every 6s during a call to give eSCO voice audio headroom.
+                val statusInterval = if (callOngoing) 6 else 3
+                if (tick % statusInterval == 0) {
                     sendPhoneStatus()
                     if (!callOngoing) {
                         sendInitial48()
@@ -1182,13 +1204,62 @@ class BikeGattManager(
         }
     }
 
+    /** True when a Bluetooth SCO headset / TWS / helmet intercom is handling call audio right now. */
+    private fun isBluetoothScoActive(): Boolean {
+        val am = try {
+            context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+        } catch (_: Exception) {
+            null
+        } ?: return false
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                am.communicationDevice?.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    @Suppress("DEPRECATION") am.isBluetoothScoOn
+            } else {
+                @Suppress("DEPRECATION") am.isBluetoothScoOn
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Cleanly disconnects BLE before eSCO causes Error 8 (LSTO) so the bike TFT does not freeze. */
+    private fun disconnectForBtScoCallIfNeeded(gatt: BluetoothGatt?) {
+        val targetToClose: BluetoothGatt
+        synchronized(callStateLock) {
+            if (gatt == null || gatt !== bluetoothGatt || !isConnected || disconnectedForBtCall || manualDisconnect) return
+            val enabled = AppPreferences.getInstance(context).userPreferences.value.autoReconnectAfterOutgoingCall
+            if (!enabled) return
+            if (!isPhoneCallOngoing() || !isBluetoothScoActive()) return
+
+            LogStore.logEvent("BT SCO call active (Auto-Reconnect enabled): cleanly disconnecting BLE to prevent TFT freeze.")
+            disconnectedForBtCall = true
+            targetToClose = gatt
+            bluetoothGatt = null
+        }
+        isActivelyReconnecting = false
+        reconnectJob?.cancel()
+        reconnectJob = null
+        slowRetryJob?.cancel()
+        slowRetryJob = null
+        isSlowRecoveryArmed = false
+        cleanUpConnection()
+        closeGattSafely(targetToClose, callDisconnect = true)
+        onConnectionChanged(ConnectionStatus.DISCONNECTED)
+    }
+
     /** Watches the call state even while the link is down, so a call end still recovers the bike. */
     private fun startCallWatch() {
         if (callWatchJob?.isActive == true) return
         callWatchJob = scope.launch {
             while (isActive) {
-                delay(2000)
+                delay(1500)
                 if (manualDisconnect) continue
+                disconnectForBtScoCallIfNeeded(bluetoothGatt)
+                if (disconnectedForBtCall && !isPhoneCallOngoing() && !isBluetoothScoActive()) {
+                    onCallEnded()
+                    continue
+                }
                 if (markCallEndedIfNeeded()) onCallEnded()
             }
         }
@@ -1623,9 +1694,29 @@ class BikeGattManager(
      */
     private fun onCallEnded() {
         val mac = lastMac ?: AppPreferences.getInstance(context).userPreferences.value.lastBikeMac
+        val wasPausedForBtCall = synchronized(callStateLock) {
+            if (isPhoneCallOngoing() || !disconnectedForBtCall) {
+                false
+            } else {
+                disconnectedForBtCall = false
+                true
+            }
+        }
         // GATT writes must not run on the main thread, so the whole resend happens off it.
         scope.launch {
             if (isPhoneCallOngoing()) return@launch
+            if (wasPausedForBtCall) {
+                if (manualDisconnect || mac.isBlank() || !BluetoothAdapter.checkBluetoothAddress(mac)) return@launch
+                LogStore.logEvent("BT SCO call ended: waiting briefly for audio teardown, then auto-reconnecting to $mac.")
+                delay(800)
+                if (!manualDisconnect && !isPhoneCallOngoing()) {
+                    consecutiveFailedConnects = 0
+                    consecutiveRapidDisconnects = 0
+                    isActivelyReconnecting = true
+                    connect(mac, isAutoConnect = false, isDirect = true)
+                }
+                return@launch
+            }
             val now = android.os.SystemClock.elapsedRealtime()
             val linkAlive = bluetoothGatt != null && writeChar != null &&
                 (now - lastLinkAliveAt) < BleConnectionPolicy.NORMAL_STALE_LINK_MS
@@ -1749,6 +1840,12 @@ class BikeGattManager(
 
         val gatt = bluetoothGatt
         if (gatt != null && writeChar != null) {
+            if (ongoingNow && isBluetoothScoActive() &&
+                AppPreferences.getInstance(context).userPreferences.value.autoReconnectAfterOutgoingCall
+            ) {
+                disconnectForBtScoCallIfNeeded(gatt)
+                return
+            }
             applyConnectionPriorityIfNeeded(gatt)
             val callNotificationsEnabled = AppPreferences.getInstance(context).userPreferences.value.callNotifications
             when (BleConnectionPolicy.computeCallTransition(isTftCallIndicatorShown, ongoingNow, callNotificationsEnabled)) {
@@ -1808,6 +1905,18 @@ class BikeGattManager(
         frame[8] = 0xFF.toByte()
         frame[9] = type.toByte()
         frame[10] = (if (status == 0) 1 else 0).toByte()
+
+        if (type == 1 && status == 0) {
+            // Delay the initial 0x12 Call icon briefly so it doesn't collide head-on with eSCO/AudioOn setup.
+            scope.launch {
+                delay(800)
+                if (isPhoneCallOngoing() && bluetoothGatt != null) {
+                    enqueueWrite(frame, "0x12 Notification(type=$type, status=$status)", urgent = true)
+                    LogStore.logEvent("TFT Notification Queued (after eSCO settle): type=$type, status=$status")
+                }
+            }
+            return
+        }
 
         enqueueWrite(frame, "0x12 Notification(type=$type, status=$status)", urgent = true)
         LogStore.logEvent("TFT Notification Queued: type=$type, status=$status")
@@ -2056,6 +2165,7 @@ class BikeGattManager(
     fun onBluetoothDisabled() {
         LogStore.logEvent("BikeGattManager: Bluetooth disabled. Tearing down GATT link.")
         manualDisconnect = true
+        disconnectedForBtCall = false
         isActivelyReconnecting = false
         reconnectJob?.cancel()
         reconnectJob = null
@@ -2085,6 +2195,7 @@ class BikeGattManager(
     fun disconnect() {
         LogStore.logDebug("BleGatt", "disconnect() called: closing link and cancelling retry jobs")
         manualDisconnect = true
+        disconnectedForBtCall = false
         isActivelyReconnecting = false
         reconnectJob?.cancel()
         reconnectJob = null

@@ -7,8 +7,11 @@
 [![Connectivity](https://img.shields.io/badge/BLE-Bluetooth%205.0%20GATT-0082FC?logo=bluetooth&logoColor=white)](https://www.bluetooth.com)
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen?logo=gradle)](https://github.com/kalaiselvan-a/MyRide)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.0.24-green.svg)](https://github.com/kalaiselvan-a/MyRide/releases)
+[![Release](https://img.shields.io/badge/Release-v1.0.27-green.svg)](https://github.com/kalaiselvan-a/MyRide/releases)
+[![Website](https://img.shields.io/badge/Website-kalaiselvan.ddns.net%2Fmyride-blue)](https://kalaiselvan.ddns.net/myride/)
 
+> **Website:** [https://kalaiselvan.ddns.net/myride/](https://kalaiselvan.ddns.net/myride/)
+>
 > **Notice**: MyRide is an independent, community-developed companion application for motorcycle riders. It is **not** an official product of, nor affiliated with, Kawasaki Heavy Industries, Ltd., Kawasaki Motors Corp., or any of their regional subsidiaries.
 
 ---
@@ -143,6 +146,7 @@ Live turn-by-turn maneuver arrows, distance countdowns, call/SMS alerts, and pho
 9. [Riding Milestones & Records (ACHIEVE)](#9-riding-milestones--records-achieve)
 10. [Parked Bike Finder ("Take Me to the Bike")](#10-parked-bike-finder-take-me-to-the-bike)
 11. [Experimental Features & Safety Systems](#11-experimental-features--safety-systems)
+    - [Auto Reconnect After Outgoing Call (Bluetooth TWS / Intercom Workaround)](#auto-reconnect-after-outgoing-call-bluetooth-tws--intercom-workaround)
     - [Smart Crash Detection & Emergency SOS](#smart-crash-detection--emergency-sos)
     - [Sensor Fusion & Impact Verification](#sensor-fusion--impact-verification)
     - [Emergency Countdown & False Alarm Cancellation](#emergency-countdown--false-alarm-cancellation)
@@ -433,10 +437,13 @@ The motorcycle TFT supports two hardware indicator channels:
 Upon connection, MyRide requests `BluetoothGatt.CONNECTION_PRIORITY_HIGH`. This forces Android's BLE controller to allocate an aggressive 15–20 ms connection interval, eliminating packet loss and telemetry stutter caused by 2.4 GHz radio congestion.
 
 ### Continuous Heartbeat During Phone Calls
-Under default Android behavior, active phone calls allocate radio bandwidth to Hands-Free Profile (HFP) audio, which can starve BLE GATT packets. MyRide resolves this:
-* **Dedicated Status Pulse**: Phone Status (battery % and charging state) continues pulsing every 5 seconds throughout active calls.
-* **Persistent Cluster Display**: The motorcycle TFT battery indicator remains permanently illuminated, and the ECU communication session never times out.
-* **Automatic Call Recovery**: When a call ends, the navigation display immediately resumes.
+Under default Android behavior, active phone calls allocate strict real-time radio slots to Hands-Free Profile (HFP / eSCO) audio, which can starve BLE GATT packets. MyRide mitigates this:
+* **Adaptive Call Pacing & Priority**: During active calls, MyRide switches to `CONNECTION_PRIORITY_LOW_POWER`, slows inter-packet pacing from `50 ms` to `300 ms`, adds a short `800 ms` settle delay before sending the `0x12` call indicator, and pauses non-essential `0x14`/`0x48`/`0x1B` traffic so voice audio and BLE can coexist.
+* **Dedicated Status Pulse**: Phone Status (`0x13` battery % and charging state) pulses every **3 seconds** during normal riding and every **6 seconds** during active calls so the motorcycle TFT battery indicator remains illuminated without choking the radio.
+* **Write Failure & Busy Recovery**: Consecutive GATT write failures or write-busy stalls on critical frames (`0x12`/`0x14`) trigger automatic link recovery rather than silently leaving the cluster out of sync.
+* **Automatic Call Recovery**: When a call ends, the call icon clears (`0x12` status 2) and navigation (`0x14`) immediately resumes.
+
+> **Tip for Bluetooth TWS / Helmet Intercom Users:** On some phones and motorcycle TFT firmware, active eSCO voice links during **outgoing calls** can still trigger a BLE supervision timeout (`Error 8`) and freeze the dash. See [Auto Reconnect After Outgoing Call](#auto-reconnect-after-outgoing-call-bluetooth-tws--intercom-workaround) under **Experimental Features** (wired headphones and speakerphone calls are unaffected).
 
 ### Direct In-Process WakeLock & Foreground Service
 To prevent background auto-connect disconnects on Android 12 through Android 15:
@@ -539,6 +546,18 @@ The **ACHIEVE** tab tracks riding records across all sessions:
 ---
 
 ## 11. Experimental Features & Safety Systems
+
+### Auto Reconnect After Outgoing Call (Bluetooth TWS / Intercom Workaround)
+On some smartphones, opening a Bluetooth SCO voice channel to TWS earbuds or a helmet intercom during an **outgoing call** can starve the shared 2.4 GHz BLE link and cause a supervision timeout (`HCI_ERR_CONNECTION_TOUT`, Error 8) that freezes the motorcycle's TFT firmware until the bike is restarted.
+
+* **Enable in Settings**: Go to **SETTINGS → EXPERIMENTAL → Auto Reconnect After Outgoing Call**.
+* **How It Works**:
+  1. When a call starts **and Bluetooth SCO audio is active** (TWS or helmet intercom), MyRide cleanly disconnects BLE *before* a radio timeout can freeze the TFT. **Live telemetry data collection is paused** while disconnected during the call.
+  2. `BikeForegroundService` stays alive in the background while paused for the call.
+  3. As soon as the call ends and Bluetooth SCO audio closes, MyRide **automatically reconnects** to the motorcycle, clears any stale call indicator, and resumes **live telemetry collection**, the battery icon (`0x13`), and turn-by-turn navigation (`0x14`)—no bike restart required.
+* **Unaffected Modes**: Calls using **wired headphones** (3.5 mm / USB-C), phone earpiece, or speakerphone do not open Bluetooth SCO and remain connected throughout the entire call.
+
+---
 
 ### Smart Crash Detection & Emergency SOS
 MyRide includes an experimental, multi-stage Crash Detection & Emergency Response system designed to detect motorcycle accidents and alert designated emergency contacts with GPS coordinates.
