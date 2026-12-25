@@ -45,7 +45,7 @@ object BackgroundBleScanner {
         }
     }
 
-    val BIKE_NAME_PATTERN: Pattern = Pattern.compile("(?i).*(bike|le_).*")
+    val BIKE_NAME_PATTERN: Pattern = Pattern.compile("(?i).*(bike|le_|kawasaki|zr900|z900|zx|ninja).*")
 
     fun isSupportedBikeName(name: String?): Boolean {
         if (name.isNullOrBlank()) return false

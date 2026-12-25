@@ -1189,7 +1189,8 @@ object OlaNavEngine {
             instruction = instruction
         )
 
-        // If a phone call is actively ringing/in-call on the bike dash, or celebrating route pick, pause sending 0x14
+        // Pause sending 0x14 during an active call (eSCO coexistence) or route-pick celebration.
+        // latestTftSnapshot is still updated above so navigation resumes instantly after hang-up.
         if (BikeGattManager.instance?.isPhoneCallOngoing() == true || celebrationJob?.isActive == true) {
             return
         }
