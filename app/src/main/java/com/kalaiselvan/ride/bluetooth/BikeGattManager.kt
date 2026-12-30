@@ -1204,8 +1204,13 @@ class BikeGattManager(
         }
     }
 
-    /** True when a Bluetooth SCO headset / TWS / helmet intercom is handling call audio right now. */
+    /** True when a Bluetooth SCO / LE Audio headset (TWS or helmet intercom) is active or connecting. */
     private fun isBluetoothScoActive(): Boolean {
+        if (scoAudioState == android.media.AudioManager.SCO_AUDIO_STATE_CONNECTED ||
+            scoAudioState == android.media.AudioManager.SCO_AUDIO_STATE_CONNECTING
+        ) {
+            return true
+        }
         val am = try {
             context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
         } catch (_: Exception) {
@@ -1213,7 +1218,9 @@ class BikeGattManager(
         } ?: return false
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                am.communicationDevice?.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                val devType = am.communicationDevice?.type
+                devType == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    devType == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET ||
                     @Suppress("DEPRECATION") am.isBluetoothScoOn
             } else {
                 @Suppress("DEPRECATION") am.isBluetoothScoOn
@@ -1223,6 +1230,20 @@ class BikeGattManager(
         }
     }
 
+    /** True when either cellular telephony or VoIP (WhatsApp, Telegram, etc.) audio is in a call. */
+    private fun isAnyCallOrVoipActive(): Boolean {
+        if (isPhoneCallOngoing()) return true
+        val am = try {
+            context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+        } catch (_: Exception) {
+            null
+        } ?: return false
+        val mode = am.mode
+        return mode == android.media.AudioManager.MODE_IN_CALL ||
+            mode == android.media.AudioManager.MODE_IN_COMMUNICATION ||
+            mode == android.media.AudioManager.MODE_RINGTONE
+    }
+
     /** Cleanly disconnects BLE before eSCO causes Error 8 (LSTO) so the bike TFT does not freeze. */
     private fun disconnectForBtScoCallIfNeeded(gatt: BluetoothGatt?) {
         val targetToClose: BluetoothGatt
@@ -1230,9 +1251,9 @@ class BikeGattManager(
             if (gatt == null || gatt !== bluetoothGatt || !isConnected || disconnectedForBtCall || manualDisconnect) return
             val enabled = AppPreferences.getInstance(context).userPreferences.value.autoReconnectAfterOutgoingCall
             if (!enabled) return
-            if (!isPhoneCallOngoing() || !isBluetoothScoActive()) return
+            if (!isAnyCallOrVoipActive() || !isBluetoothScoActive()) return
 
-            LogStore.logEvent("BT SCO call active (Auto-Reconnect enabled): cleanly disconnecting BLE to prevent TFT freeze.")
+            LogStore.logEvent("BT SCO call/VoIP active (Auto-Reconnect enabled): cleanly disconnecting BLE to prevent TFT freeze.")
             disconnectedForBtCall = true
             targetToClose = gatt
             bluetoothGatt = null
@@ -1244,7 +1265,15 @@ class BikeGattManager(
         slowRetryJob = null
         isSlowRecoveryArmed = false
         cleanUpConnection()
-        closeGattSafely(targetToClose, callDisconnect = true)
+        // Send disconnect() first and let onConnectionStateChange (or a 500ms fallback) call close(),
+        // so the controller actually transmits LL_TERMINATE_IND to the bike before closing the GATT client.
+        try {
+            targetToClose.disconnect()
+        } catch (_: Exception) {}
+        scope.launch {
+            delay(500)
+            try { targetToClose.close() } catch (_: Exception) {}
+        }
         onConnectionChanged(ConnectionStatus.DISCONNECTED)
     }
 
@@ -1253,10 +1282,10 @@ class BikeGattManager(
         if (callWatchJob?.isActive == true) return
         callWatchJob = scope.launch {
             while (isActive) {
-                delay(1500)
+                delay(1000)
                 if (manualDisconnect) continue
                 disconnectForBtScoCallIfNeeded(bluetoothGatt)
-                if (disconnectedForBtCall && !isPhoneCallOngoing() && !isBluetoothScoActive()) {
+                if (disconnectedForBtCall && !isAnyCallOrVoipActive() && !isBluetoothScoActive()) {
                     onCallEnded()
                     continue
                 }
@@ -1609,10 +1638,105 @@ class BikeGattManager(
         callState = next
         return next
     }
-    private var telephonyCallbackRef: Any? = null
-    private var telephonyRegistered: Boolean = false
+    @Volatile private var telephonyCallbackRef: Any? = null
+    @Volatile private var telephonyRegistered: Boolean = false
+    @Volatile private var scoAudioState: Int = android.media.AudioManager.SCO_AUDIO_STATE_DISCONNECTED
+    private var scoReceiver: android.content.BroadcastReceiver? = null
+    private var audioModeListenerRef: Any? = null
+    private var audioCommListenerRef: Any? = null
+    private var audioListenersRegistered: Boolean = false
+
+    private fun startAudioAndScoMonitoring() {
+        if (audioListenersRegistered) return
+        audioListenersRegistered = true
+        try {
+            val receiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    if (intent?.action != android.media.AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED) return
+                    val state = intent.getIntExtra(
+                        android.media.AudioManager.EXTRA_SCO_AUDIO_STATE,
+                        android.media.AudioManager.SCO_AUDIO_STATE_DISCONNECTED
+                    )
+                    scoAudioState = state
+                    LogStore.logDebug("BleGatt", "SCO audio state updated: $state")
+                    if (state == android.media.AudioManager.SCO_AUDIO_STATE_CONNECTING ||
+                        state == android.media.AudioManager.SCO_AUDIO_STATE_CONNECTED
+                    ) {
+                        disconnectForBtScoCallIfNeeded(bluetoothGatt)
+                    } else if (state == android.media.AudioManager.SCO_AUDIO_STATE_DISCONNECTED &&
+                        disconnectedForBtCall && !isAnyCallOrVoipActive()
+                    ) {
+                        onCallEnded()
+                    }
+                }
+            }
+            val filter = IntentFilter(android.media.AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                context.registerReceiver(receiver, filter)
+            }
+            scoReceiver = receiver
+        } catch (_: Exception) {}
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
+            try {
+                val modeListener = android.media.AudioManager.OnModeChangedListener { mode ->
+                    if (mode == android.media.AudioManager.MODE_IN_CALL ||
+                        mode == android.media.AudioManager.MODE_IN_COMMUNICATION ||
+                        mode == android.media.AudioManager.MODE_RINGTONE
+                    ) {
+                        disconnectForBtScoCallIfNeeded(bluetoothGatt)
+                    } else if (mode == android.media.AudioManager.MODE_NORMAL &&
+                        disconnectedForBtCall && !isAnyCallOrVoipActive() && !isBluetoothScoActive()
+                    ) {
+                        onCallEnded()
+                    }
+                }
+                am.addOnModeChangedListener(context.mainExecutor, modeListener)
+                audioModeListenerRef = modeListener
+            } catch (_: Exception) {}
+            try {
+                val commListener = android.media.AudioManager.OnCommunicationDeviceChangedListener { device ->
+                    val type = device?.type
+                    if (type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                        type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET
+                    ) {
+                        disconnectForBtScoCallIfNeeded(bluetoothGatt)
+                    } else if (disconnectedForBtCall && !isAnyCallOrVoipActive() && !isBluetoothScoActive()) {
+                        onCallEnded()
+                    }
+                }
+                am.addOnCommunicationDeviceChangedListener(context.mainExecutor, commListener)
+                audioCommListenerRef = commListener
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun stopAudioAndScoMonitoring() {
+        if (!audioListenersRegistered) return
+        audioListenersRegistered = false
+        scoAudioState = android.media.AudioManager.SCO_AUDIO_STATE_DISCONNECTED
+        scoReceiver?.let {
+            try { context.unregisterReceiver(it) } catch (_: Exception) {}
+        }
+        scoReceiver = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+            (audioModeListenerRef as? android.media.AudioManager.OnModeChangedListener)?.let {
+                try { am?.removeOnModeChangedListener(it) } catch (_: Exception) {}
+            }
+            (audioCommListenerRef as? android.media.AudioManager.OnCommunicationDeviceChangedListener)?.let {
+                try { am?.removeOnCommunicationDeviceChangedListener(it) } catch (_: Exception) {}
+            }
+        }
+        audioModeListenerRef = null
+        audioCommListenerRef = null
+    }
 
     private fun startTelephonyMonitoring() {
+        startAudioAndScoMonitoring()
         if (telephonyRegistered) return
         val hasPhonePermission = androidx.core.content.ContextCompat.checkSelfPermission(
             context,
@@ -1654,6 +1778,7 @@ class BikeGattManager(
     }
 
     private fun stopTelephonyMonitoring() {
+        stopAudioAndScoMonitoring()
         if (!telephonyRegistered) return
         val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager
         val ref = telephonyCallbackRef
@@ -1695,7 +1820,7 @@ class BikeGattManager(
     private fun onCallEnded() {
         val mac = lastMac ?: AppPreferences.getInstance(context).userPreferences.value.lastBikeMac
         val wasPausedForBtCall = synchronized(callStateLock) {
-            if (isPhoneCallOngoing() || !disconnectedForBtCall) {
+            if (isAnyCallOrVoipActive() || isBluetoothScoActive() || !disconnectedForBtCall) {
                 false
             } else {
                 disconnectedForBtCall = false
@@ -1704,12 +1829,11 @@ class BikeGattManager(
         }
         // GATT writes must not run on the main thread, so the whole resend happens off it.
         scope.launch {
-            if (isPhoneCallOngoing()) return@launch
             if (wasPausedForBtCall) {
                 if (manualDisconnect || mac.isBlank() || !BluetoothAdapter.checkBluetoothAddress(mac)) return@launch
-                LogStore.logEvent("BT SCO call ended: waiting briefly for audio teardown, then auto-reconnecting to $mac.")
+                LogStore.logEvent("BT SCO call/VoIP ended: waiting briefly for audio teardown, then auto-reconnecting to $mac.")
                 delay(800)
-                if (!manualDisconnect && !isPhoneCallOngoing()) {
+                if (!manualDisconnect && !isAnyCallOrVoipActive() && !isBluetoothScoActive()) {
                     consecutiveFailedConnects = 0
                     consecutiveRapidDisconnects = 0
                     isActivelyReconnecting = true
@@ -1717,6 +1841,7 @@ class BikeGattManager(
                 }
                 return@launch
             }
+            if (isPhoneCallOngoing()) return@launch
             val now = android.os.SystemClock.elapsedRealtime()
             val linkAlive = bluetoothGatt != null && writeChar != null &&
                 (now - lastLinkAliveAt) < BleConnectionPolicy.NORMAL_STALE_LINK_MS

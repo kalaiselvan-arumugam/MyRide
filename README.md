@@ -7,7 +7,7 @@
 [![Connectivity](https://img.shields.io/badge/BLE-Bluetooth%205.0%20GATT-0082FC?logo=bluetooth&logoColor=white)](https://www.bluetooth.com)
 [![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen?logo=gradle)](https://github.com/kalaiselvan-a/MyRide)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.0.27-green.svg)](https://github.com/kalaiselvan-a/MyRide/releases)
+[![Release](https://img.shields.io/badge/Release-v1.0.28-green.svg)](https://github.com/kalaiselvan-a/MyRide/releases)
 [![Website](https://img.shields.io/badge/Website-kalaiselvan.ddns.net%2Fmyride-blue)](https://kalaiselvan.ddns.net/myride/)
 
 > **Website:** [https://kalaiselvan.ddns.net/myride/](https://kalaiselvan.ddns.net/myride/)
@@ -548,7 +548,7 @@ The **ACHIEVE** tab tracks riding records across all sessions:
 ## 11. Experimental Features & Safety Systems
 
 ### Auto Reconnect After Outgoing Call (Bluetooth TWS / Intercom Workaround)
-On some smartphones, opening a Bluetooth SCO voice channel to TWS earbuds or a helmet intercom during an **outgoing call** can starve the shared 2.4 GHz BLE link and cause a supervision timeout (`HCI_ERR_CONNECTION_TOUT`, Error 8) that freezes the motorcycle's TFT firmware until the bike is restarted.
+On some smartphones, opening a Bluetooth SCO voice channel to TWS earbuds or a helmet intercom during an **outgoing call or VoIP call (WhatsApp, Telegram)** can starve the shared 2.4 GHz BLE link and cause a supervision timeout (`HCI_ERR_CONNECTION_TOUT`, Error 8) that freezes the motorcycle's TFT firmware until the bike is restarted.
 
 * **Enable in Settings**: Go to **SETTINGS → EXPERIMENTAL → Auto Reconnect After Outgoing Call**.
 * **How It Works**:

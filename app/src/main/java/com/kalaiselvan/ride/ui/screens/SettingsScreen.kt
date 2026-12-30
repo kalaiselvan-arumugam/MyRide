@@ -1873,7 +1873,7 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
-                                text = "Some phones with Bluetooth TWS/intercom headsets crash or freeze the bike TFT firmware during outgoing calls. When enabled, MyRide cleanly disconnects BLE (pausing live telemetry collection) during a Bluetooth call and automatically reconnects and resumes telemetry after the call ends.",
+                                text = "Some phones with Bluetooth TWS/intercom headsets crash or freeze the bike TFT firmware during outgoing or VoIP calls (WhatsApp, Telegram). When enabled, MyRide cleanly disconnects BLE (pausing live telemetry collection) during a Bluetooth call and automatically reconnects and resumes telemetry after the call ends.",
                                 color = TextMuted,
                                 fontSize = 11.sp,
                                 lineHeight = 15.sp
